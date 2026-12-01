@@ -10,6 +10,7 @@ const { Engine } = require("./engine");
 const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
 const RECENTS_FILE = () => path.join(app.getPath("userData"), "recents.json");
 const CONFIG_DIR = () => path.join(app.getPath("userData"), "engine-config");
+const RECORDINGS_DIR = () => path.join(app.getPath("userData"), "recordings");
 const ENGINE_EXE = path.join(__dirname, "engine", "baresip.exe");
 
 let win = null;
@@ -164,9 +165,12 @@ ipcMain.handle("engine:start", () => {
   if (!s.sipDomain || !s.sipUser || !s.sipPass) {
     return { ok: false, error: "Preencha dominio, usuario e senha SIP." };
   }
+  const recDir = RECORDINGS_DIR();
+  if (s.record) { try { fs.mkdirSync(recDir, { recursive: true }); } catch {} }
   ensureEngine().start({
     domain: s.sipDomain, user: s.sipUser, pass: s.sipPass,
     audioIn: s.audioIn, audioOut: s.audioOut, ringtone: s.ringtone,
+    record: !!s.record, recordPath: recDir,
   });
   return { ok: true };
 });
@@ -193,6 +197,12 @@ ipcMain.handle("win:alwaysOnTop", (_e, on) => {
 ipcMain.handle("app:autoLaunch", (_e, on) => {
   app.setLoginItemSettings({ openAtLogin: !!on });
   const s = loadSettings(); s.autoLaunch = !!on; saveSettings(s);
+  return true;
+});
+ipcMain.handle("recordings:open", () => {
+  const dir = RECORDINGS_DIR();
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  shell.openPath(dir);
   return true;
 });
 

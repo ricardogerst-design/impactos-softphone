@@ -43,6 +43,7 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-openssl
             mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-libsndfile
             mingw-w64-ucrt-x86_64-ntldd
 
       # libre (libre): dependência base do baresip. 'rem' já vem embutido nas

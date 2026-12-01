@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("sfp", {
   clearRecents: () => ipcRenderer.invoke("recents:clear"),
   setAlwaysOnTop: (on) => ipcRenderer.invoke("win:alwaysOnTop", on),
   setAutoLaunch: (on) => ipcRenderer.invoke("app:autoLaunch", on),
+  openRecordings: () => ipcRenderer.invoke("recordings:open"),
 
   onStatus: (cb) => ipcRenderer.on("engine:status", (_e, st) => cb(st)),
   onCall: (cb) => ipcRenderer.on("engine:call", (_e, ev) => cb(ev)),

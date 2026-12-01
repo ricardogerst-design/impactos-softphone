@@ -83,6 +83,7 @@ async function init() {
   applyDnd(!!s.dnd);
   $("aotSwitch").classList.toggle("on", !!s.alwaysOnTop);
   $("autoSwitch").classList.toggle("on", !!s.autoLaunch);
+  $("recSwitch").classList.toggle("on", !!s.record);
 
   const ready = await window.sfp.engineReady();
   show("noEngine", !ready);
@@ -183,6 +184,15 @@ $("autoSwitch").onclick = async () => {
   await window.sfp.setAutoLaunch(on);
   toast(on ? "Inicia com o Windows" : "Nao inicia com o Windows");
 };
+$("recSwitch").onclick = async () => {
+  const on = !$("recSwitch").classList.contains("on");
+  $("recSwitch").classList.toggle("on", on);
+  const s = await window.sfp.getSettings();
+  s.record = on; await window.sfp.saveSettings(s);
+  if (connected) { toast("Aplicando gravacao..."); await reconnect(); }
+  else toast(on ? "Gravacao ligada" : "Gravacao desligada");
+};
+$("openRec").onclick = () => window.sfp.openRecordings();
 
 // ---------- Status ----------
 function setPill(kind, text) {

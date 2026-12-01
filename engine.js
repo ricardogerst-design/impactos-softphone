@@ -28,11 +28,16 @@ const CRM = {
   FAILED: "failed",
 };
 
-function buildConfig({ audioPath, audioIn, audioOut, ringtone }) {
+function buildConfig({ audioPath, audioIn, audioOut, ringtone, record, recordPath }) {
   // audioPath aponta para os .wav (ring/busy) que vem junto do motor.
   const ap = audioPath ? audioPath.replace(/\\/g, "/") : "";
   const outDev = audioOut || "default";
   const inDev = audioIn || "default";
+  // Gravacao: carregar o modulo sndfile grava toda ligacao (2 .wav por chamada,
+  // enc = sua voz, dec = a do cliente) na pasta snd_path.
+  const rec = record
+    ? `module\t\t\tsndfile.dll\nsnd_path\t\t${(recordPath || ".").replace(/\\/g, "/")}\n`
+    : "";
   return `#
 # baresip - ImpactOS Softphone (gerado automaticamente; nao editar a mao)
 #
@@ -69,7 +74,7 @@ module			opus.dll
 module			auconv.dll
 module			auresamp.dll
 module			wasapi.dll
-module			uuid.dll
+${rec}module			uuid.dll
 module			stun.dll
 module			turn.dll
 module			ice.dll
@@ -139,7 +144,14 @@ class Engine extends EventEmitter {
     fs.mkdirSync(this.configDir, { recursive: true });
     fs.writeFileSync(
       path.join(this.configDir, "config"),
-      buildConfig({ audioPath, audioIn: opts.audioIn, audioOut: opts.audioOut, ringtone: opts.ringtone })
+      buildConfig({
+        audioPath,
+        audioIn: opts.audioIn,
+        audioOut: opts.audioOut,
+        ringtone: opts.ringtone,
+        record: opts.record,
+        recordPath: opts.recordPath,
+      })
     );
     fs.writeFileSync(path.join(this.configDir, "accounts"), buildAccounts(opts));
 
