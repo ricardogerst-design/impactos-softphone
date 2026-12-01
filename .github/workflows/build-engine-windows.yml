@@ -17,7 +17,7 @@ on:
   push:
     paths:
       - ".github/workflows/build-engine-windows.yml"
-      - "engine/**"
+      - "patches/**"
 
 jobs:
   baresip-windows:
@@ -63,6 +63,11 @@ jobs:
         run: |
           set -e
           git clone --depth 1 https://github.com/baresip/baresip.git
+          # Patch: o gravador (sndfile) monta o nome do .wav com as URIs SIP
+          # (tem ":" e ">"), que o Windows nao aceita -> gravacao falhava calada.
+          sed -i '/timestamp_print, tm, enc/,/return err;/{/return err;/r patches/sndfile-win-filename.inc
+          }' baresip/modules/sndfile/sndfile.c
+          grep -q "ImpactOS: o Windows" baresip/modules/sndfile/sndfile.c || { echo "patch do sndfile NAO aplicou"; exit 1; }
           cmake -S baresip -B baresip/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PWD/dist-re" \
