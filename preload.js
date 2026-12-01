@@ -12,9 +12,12 @@ contextBridge.exposeInMainWorld("sfp", {
   hangup: () => ipcRenderer.invoke("call:hangup"),
   answer: () => ipcRenderer.invoke("call:answer"),
   openLead: (leadId) => ipcRenderer.invoke("lead:open", leadId),
+  getRecents: () => ipcRenderer.invoke("recents:get"),
+  clearRecents: () => ipcRenderer.invoke("recents:clear"),
 
   onStatus: (cb) => ipcRenderer.on("engine:status", (_e, st) => cb(st)),
   onCall: (cb) => ipcRenderer.on("engine:call", (_e, ev) => cb(ev)),
   onLead: (cb) => ipcRenderer.on("engine:lead", (_e, d) => cb(d)),
+  onRecents: (cb) => ipcRenderer.on("recents:changed", () => cb()),
   onLog: (cb) => ipcRenderer.on("log", (_e, m) => cb(m)),
 });

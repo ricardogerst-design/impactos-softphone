@@ -1,21 +1,19 @@
-// UI do softphone. Dirige o motor (baresip) pelo processo principal via
-// window.sfp (preload) e reage aos eventos reais da ligacao.
+// UI do ImpactOS Softphone. Dirige o motor (baresip) via window.sfp (preload)
+// e reage aos eventos reais da ligacao.
 
 const $ = (id) => document.getElementById(id);
+const show = (id, on) => $(id).classList.toggle("hidden", !on);
 
-// Mostra qualquer erro de JS na tela (senao fica escondido no devtools).
 function flash(msg) {
-  try { $("reg").textContent = msg; } catch {}
+  try { $("pillTxt").textContent = msg; } catch {}
   try { log(msg); } catch {}
 }
 window.addEventListener("error", (e) => flash("erro: " + (e.message || e.error)));
-window.addEventListener("unhandledrejection", (e) =>
-  flash("erro: " + (e.reason?.message || e.reason))
-);
+window.addEventListener("unhandledrejection", (e) => flash("erro: " + (e.reason?.message || e.reason)));
 
-let connected = false; // motor ligado (botao Conectar)
+let connected = false;
 let call = null; // { direction, number, startedAt, timer }
-let leadId = null; // lead casado pelo CRM na ligacao atual
+let leadId = null;
 let leadName = null;
 
 function log(msg) {
@@ -24,138 +22,176 @@ function log(msg) {
   el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent;
 }
 
-// Confirma visualmente no botao que algo foi salvo/feito.
-function ok(btn, label = "Salvo ✓") {
-  const old = btn.textContent;
-  btn.textContent = label;
-  btn.disabled = true;
-  setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 1400);
-}
-
-function fmtTime(ms) {
+function fmtDur(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
-  const mm = String(Math.floor(s / 60)).padStart(2, "0");
-  const ss = String(s % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function show(id, on) {
-  $(id).classList.toggle("hidden", !on);
-}
-
-function clearCall() {
-  if (call?.timer) clearInterval(call.timer);
-  call = null;
-  leadId = null;
-  leadName = null;
-  show("incoming", false);
-  show("active", false);
-  show("inOpenLead", false);
-  show("acOpenLead", false);
-  show("dialer", true);
-}
-
-async function init() {
-  if (!window.sfp) {
-    flash("Falha: preload nao carregou (window.sfp indefinido).");
-    return;
+function initials(name, number) {
+  if (name) {
+    const p = name.trim().split(/\s+/);
+    return ((p[0]?.[0] || "") + (p[1]?.[0] || "")).toUpperCase() || "#";
   }
+  return number ? "#" : "?";
+}
+
+// ---------- Navegacao ----------
+const TITLES = { dial: "Teclado", recents: "Recentes", contacts: "Contatos", settings: "Configuracoes" };
+function setView(name) {
+  for (const v of ["dial", "recents", "contacts", "settings"]) show(`view-${v}`, v === name);
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  $("title").textContent = TITLES[name] || "";
+  if (name === "recents") renderRecents();
+}
+document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+
+// ---------- Teclado ----------
+const KEYS = [
+  ["1", ""], ["2", "ABC"], ["3", "DEF"],
+  ["4", "GHI"], ["5", "JKL"], ["6", "MNO"],
+  ["7", "PQRS"], ["8", "TUV"], ["9", "WXYZ"],
+  ["*", ""], ["0", "+"], ["#", ""],
+];
+const keysEl = $("keys");
+for (const [d, l] of KEYS) {
+  const b = document.createElement("button");
+  b.className = "key";
+  b.innerHTML = `<span class="d">${d}</span><span class="l">${l}</span>`;
+  b.onclick = () => { $("number").value += d; };
+  keysEl.appendChild(b);
+}
+$("back").onclick = () => { $("number").value = $("number").value.slice(0, -1); };
+
+// ---------- Configuracoes ----------
+async function init() {
+  if (!window.sfp) { flash("Falha: preload nao carregou."); return; }
   const s = await window.sfp.getSettings();
   $("crmUrl").value = s.crmUrl || "https://grandeimpacto.com.br";
   $("token").value = s.deviceToken || "";
   $("sipDomain").value = s.sipDomain || "";
   $("sipUser").value = s.sipUser || "";
   $("sipPass").value = s.sipPass || "";
-  if (!s.deviceToken) $("cfgCrm").open = true;
-  if (!s.sipDomain) $("cfgSip").open = true;
+  setDnd(!!s.dnd, false);
 
   const ready = await window.sfp.engineReady();
   show("noEngine", !ready);
   $("connectBtn").disabled = !ready;
-  $("reg").textContent = "pronto";
+
+  // Auto-conecta se ja tem conta SIP configurada.
+  if (ready && s.sipDomain && s.sipUser && s.sipPass) {
+    toggleConnect(true);
+  } else {
+    if (!s.sipDomain) setView("settings");
+    $("pillTxt").textContent = "desconectado";
+  }
+  renderRecents();
 }
 
-async function saveCrm() {
+function ok(btn, label = "Salvo ✓") {
+  const old = btn.textContent;
+  btn.textContent = label; btn.disabled = true;
+  setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 1400);
+}
+
+$("saveCrm").onclick = async () => {
   const s = await window.sfp.getSettings();
   s.crmUrl = $("crmUrl").value.trim();
   s.deviceToken = $("token").value.trim();
   await window.sfp.saveSettings(s);
-  log("Conexao com o CRM salva.");
   ok($("saveCrm"));
-}
-
-async function saveSip() {
+};
+$("saveSip").onclick = async () => {
   const s = await window.sfp.getSettings();
   s.sipDomain = $("sipDomain").value.trim();
   s.sipUser = $("sipUser").value.trim();
   s.sipPass = $("sipPass").value.trim();
   await window.sfp.saveSettings(s);
-  log("Conta SIP salva (so neste computador).");
   ok($("saveSip"));
-}
+};
 
-async function toggleConnect() {
-  if (!connected) {
+async function toggleConnect(forceOn) {
+  const wantOn = forceOn === true ? true : !connected;
+  if (wantOn) {
     const r = await window.sfp.startEngine();
-    if (!r.ok) { flash(r.error); return; }
+    if (!r.ok) { flash(r.error); setView("settings"); return; }
     connected = true;
     $("connectBtn").textContent = "Desconectar";
+    $("connectBtn").classList.replace("btn-primary", "btn-ghost");
+    setPill("wait", "registrando...");
   } else {
     await window.sfp.stopEngine();
     connected = false;
     $("connectBtn").textContent = "Conectar";
-    $("dot").classList.remove("on");
-    $("reg").textContent = "desconectado";
-    clearCall();
+    $("connectBtn").classList.replace("btn-ghost", "btn-primary");
+    setPill("off", "desconectado");
+    $("sideDot").classList.remove("on");
+    closeOverlays();
   }
 }
+$("connectBtn").onclick = () => toggleConnect();
 
+// Nao perturbe
+function setDnd(on, save = true) {
+  $("dndSwitch").classList.toggle("on", on);
+  $("dndMini").classList.toggle("on", on);
+  if (save) window.sfp.getSettings().then((s) => { s.dnd = on; window.sfp.saveSettings(s); });
+}
+$("dndSwitch").onclick = () => setDnd(!$("dndSwitch").classList.contains("on"));
+$("dndMini").onclick = () => setDnd(!$("dndMini").classList.contains("on"));
+
+// ---------- Status ----------
+function setPill(kind, text) {
+  const dot = $("pillDot");
+  dot.className = "dot" + (kind === "on" ? " on" : kind === "wait" ? " wait" : "");
+  $("pillTxt").textContent = text;
+}
 function onStatus(st) {
-  $("dot").classList.toggle("on", !!st.registered);
-  if (st.text) $("reg").textContent = st.text;
+  $("sideDot").classList.toggle("on", !!st.registered);
+  setPill(st.registered ? "on" : "wait", st.text || (st.registered ? "registrado" : "conectando"));
+}
+
+// ---------- Ligacao ----------
+function closeOverlays() {
+  if (call?.timer) clearInterval(call.timer);
+  show("ovIncoming", false);
+  show("ovActive", false);
+  call = null; leadId = null; leadName = null;
+  show("inOpenLead", false); show("acOpenLead", false);
 }
 
 function onCall(ev) {
-  // ev = { externalId, direction, number, status, durationSec }
   if (ev.status === "ringing") {
     call = { direction: ev.direction, number: ev.number, startedAt: null, timer: null };
     if (ev.direction === "inbound") {
-      $("inName").textContent = leadName || "Recebendo ligacao";
+      $("inName").textContent = leadName || "Recebendo";
       $("inNum").textContent = ev.number || "";
-      show("incoming", true);
-      show("active", false);
-      show("dialer", false);
+      $("inAv").textContent = initials(leadName, ev.number);
+      show("ovActive", false); show("ovIncoming", true);
     } else {
-      $("acName").textContent = leadName || "Chamando";
+      $("acState").textContent = "Chamando";
+      $("acName").textContent = leadName || ev.number || "Chamando";
       $("acNum").textContent = ev.number || "";
+      $("acAv").textContent = initials(leadName, ev.number);
       $("acTimer").textContent = "--:--";
-      show("active", true);
-      show("incoming", false);
-      show("dialer", false);
+      show("ovIncoming", false); show("ovActive", true);
     }
     return;
   }
-
   if (ev.status === "in_progress") {
     if (!call) call = { direction: ev.direction, number: ev.number };
-    show("incoming", false);
-    show("dialer", false);
-    $("acName").textContent = leadName || "Em ligacao";
+    $("acState").textContent = "Em ligacao";
+    $("acName").textContent = leadName || ev.number || call.number || "Em ligacao";
     $("acNum").textContent = ev.number || call.number || "";
-    show("active", true);
+    $("acAv").textContent = initials(leadName, ev.number || call.number);
+    show("ovIncoming", false); show("ovActive", true);
     if (!call.startedAt) {
       call.startedAt = Date.now();
-      call.timer = setInterval(() => {
-        $("acTimer").textContent = fmtTime(Date.now() - call.startedAt);
-      }, 500);
+      call.timer = setInterval(() => { $("acTimer").textContent = fmtDur(Date.now() - call.startedAt); }, 500);
     }
     return;
   }
-
   if (["completed", "missed", "rejected", "failed"].includes(ev.status)) {
-    const label = ev.status === "completed" ? `Encerrada (${ev.durationSec || 0}s)` : "Nao atendida / perdida";
-    log(label + (ev.number ? ` · ${ev.number}` : ""));
-    clearCall();
+    closeOverlays();
   }
 }
 
@@ -163,34 +199,75 @@ function onLead(d) {
   leadId = d.leadId || null;
   leadName = d.leadName || null;
   if (leadName) {
-    $("inName").textContent = leadName;
-    $("acName").textContent = leadName;
+    $("inName").textContent = leadName; $("acName").textContent = leadName;
+    $("inAv").textContent = initials(leadName); $("acAv").textContent = initials(leadName);
   }
-  // Os botoes ficam dentro dos cards; se o card estiver oculto, nao aparecem.
-  show("inOpenLead", !!leadId);
-  show("acOpenLead", !!leadId);
+  show("inOpenLead", !!leadId); show("acOpenLead", !!leadId);
 }
 
-// --- wiring ---
-$("saveCrm").onclick = saveCrm;
-$("saveSip").onclick = saveSip;
-$("connectBtn").onclick = toggleConnect;
-$("dial").onclick = () => {
-  const n = $("number").value.trim();
-  if (!n) { flash("Digite um numero."); return; }
-  if (!connected) { flash("Conecte primeiro."); return; }
-  window.sfp.dial(n);
-};
+// ---------- Discar / atender ----------
+function doDial(n) {
+  const num = String(n || "").trim();
+  if (!num) { flash("Digite um numero."); return; }
+  if (!connected) { flash("Conecte primeiro."); setView("settings"); return; }
+  window.sfp.dial(num);
+}
+$("dial").onclick = () => doDial($("number").value);
 $("answer").onclick = () => window.sfp.answer();
 $("rejectIn").onclick = () => window.sfp.hangup();
 $("hangup").onclick = () => window.sfp.hangup();
-$("inOpenLead").onclick = () => { if (leadId) window.sfp.openLead(leadId); };
-$("acOpenLead").onclick = () => { if (leadId) window.sfp.openLead(leadId); };
+$("inOpenLead").onclick = () => leadId && window.sfp.openLead(leadId);
+$("acOpenLead").onclick = () => leadId && window.sfp.openLead(leadId);
 
+// ---------- Recentes ----------
+function timeAgo(ts) {
+  const diff = Date.now() - ts;
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return "agora";
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} h`;
+  return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+const ARROW_IN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7l10 10"/><path d="M17 7v10H7"/></svg>`;
+const ARROW_OUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 17L7 7"/><path d="M7 17V7h10"/></svg>`;
+const ARROW_MISS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7l10 10"/><path d="M17 7v10H7"/></svg>`;
+const PHONE = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.3 21 3 13.7 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1l-2.3 2.2z"/></svg>`;
+
+async function renderRecents() {
+  const list = await window.sfp.getRecents();
+  const el = $("recentsList");
+  if (!list.length) {
+    el.innerHTML = `<div class="empty">${PHONE}<div>Sem chamadas ainda</div></div>`;
+    return;
+  }
+  el.innerHTML = list.map((r) => {
+    const miss = r.status === "missed" || r.status === "rejected" || r.status === "failed";
+    const cls = miss ? "miss" : r.direction === "inbound" ? "in" : "out";
+    const icon = miss ? ARROW_MISS : r.direction === "inbound" ? ARROW_IN : ARROW_OUT;
+    const title = r.leadName || r.number || "Desconhecido";
+    const dur = miss ? "nao atendida" : (r.durationSec ? fmtDur(r.durationSec * 1000) : "-");
+    const sub = `${r.leadName ? (r.number || "") + " · " : ""}${timeAgo(r.at)} · ${dur}`;
+    return `<div class="rec">
+      <div class="av ${cls}">${icon}</div>
+      <div class="meta"><div class="t">${title}</div><div class="s">${sub}</div></div>
+      <button class="cb" data-num="${r.number || ""}">${PHONE}</button>
+    </div>`;
+  }).join("");
+  el.querySelectorAll(".cb").forEach((b) => (b.onclick = () => {
+    const n = b.dataset.num;
+    if (!n) return;
+    setView("dial"); $("number").value = n; doDial(n);
+  }));
+}
+$("clearRecents").onclick = async () => { await window.sfp.clearRecents(); renderRecents(); };
+
+// ---------- Assinaturas ----------
 if (window.sfp) {
   window.sfp.onStatus(onStatus);
   window.sfp.onCall(onCall);
   window.sfp.onLead(onLead);
+  window.sfp.onRecents(renderRecents);
   window.sfp.onLog(log);
 }
 

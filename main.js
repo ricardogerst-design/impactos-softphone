@@ -8,11 +8,13 @@ const fs = require("node:fs");
 const { Engine } = require("./engine");
 
 const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
+const RECENTS_FILE = () => path.join(app.getPath("userData"), "recents.json");
 const CONFIG_DIR = () => path.join(app.getPath("userData"), "engine-config");
 const ENGINE_EXE = path.join(__dirname, "engine", "baresip.exe");
 
 let win = null;
 let engine = null;
+const leadByExt = new Map(); // externalId -> { leadId, leadName } (enriquecido pelo CRM)
 
 function loadSettings() {
   try {
@@ -25,6 +27,25 @@ function loadSettings() {
 function saveSettings(s) {
   fs.mkdirSync(path.dirname(SETTINGS_FILE()), { recursive: true });
   fs.writeFileSync(SETTINGS_FILE(), JSON.stringify(s, null, 2));
+}
+
+function loadRecents() {
+  try {
+    return JSON.parse(fs.readFileSync(RECENTS_FILE(), "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+function addRecent(entry) {
+  const list = loadRecents();
+  list.unshift(entry);
+  const trimmed = list.slice(0, 80);
+  try {
+    fs.mkdirSync(path.dirname(RECENTS_FILE()), { recursive: true });
+    fs.writeFileSync(RECENTS_FILE(), JSON.stringify(trimmed, null, 2));
+  } catch {}
+  return trimmed;
 }
 
 function toRenderer(channel, payload) {
@@ -75,9 +96,34 @@ function ensureEngine() {
   engine = new Engine({ enginePath: ENGINE_EXE, configDir: CONFIG_DIR() });
   engine.on("log", (m) => toRenderer("log", m));
   engine.on("status", (st) => toRenderer("engine:status", st));
-  engine.on("call", (ev) => {
-    toRenderer("engine:call", ev); // UI (banner/timer)
-    postCall(ev); // CRM (historico + screen-pop)
+  engine.on("call", async (ev) => {
+    const s = loadSettings();
+    // Nao perturbe: recusa ligacao recebida automaticamente.
+    if (ev.status === "ringing" && ev.direction === "inbound" && s.dnd) {
+      engine.hangup();
+      toRenderer("log", "Nao perturbe ativo: ligacao recusada.");
+      return;
+    }
+    toRenderer("engine:call", ev); // UI (card/timer)
+    const data = await postCall(ev); // CRM (historico + screen-pop)
+    if (data && (data.leadId || data.leadName)) {
+      leadByExt.set(ev.externalId, { leadId: data.leadId || null, leadName: data.leadName || null });
+    }
+    // Historico de chamadas recentes ao terminar.
+    if (["completed", "missed", "rejected", "failed"].includes(ev.status)) {
+      const lead = leadByExt.get(ev.externalId) || {};
+      addRecent({
+        direction: ev.direction,
+        number: ev.number,
+        status: ev.status,
+        durationSec: ev.durationSec || 0,
+        leadName: lead.leadName || null,
+        leadId: lead.leadId || null,
+        at: Date.now(),
+      });
+      leadByExt.delete(ev.externalId);
+      toRenderer("recents:changed");
+    }
   });
   return engine;
 }
@@ -124,6 +170,11 @@ ipcMain.handle("lead:open", (_e, leadId) => {
   const s = loadSettings();
   if (!leadId || !s.crmUrl) return false;
   shell.openExternal(s.crmUrl.replace(/\/+$/, "") + "/leads/" + leadId);
+  return true;
+});
+ipcMain.handle("recents:get", () => loadRecents());
+ipcMain.handle("recents:clear", () => {
+  try { fs.writeFileSync(RECENTS_FILE(), "[]"); } catch {}
   return true;
 });
 
