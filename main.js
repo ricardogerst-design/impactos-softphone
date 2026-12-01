@@ -2,7 +2,7 @@
 //  - Guarda as configuracoes LOCAIS (CRM + conta SIP) em userData.
 //  - Sobe/para o motor (baresip) via engine.js.
 //  - Repassa eventos da ligacao para a UI e para o CRM (/api/phone/events).
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, screen } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { Engine } = require("./engine");
@@ -51,8 +51,18 @@ async function postCall(ev) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       toRenderer("log", `CRM erro ${res.status}: ${data.error || "falha"}`);
-    } else if (ev.status === "ringing" || ev.status === "in_progress") {
-      toRenderer("log", `CRM: ${ev.status} -> lead ${data.leadName || "nao casado"}`);
+    } else {
+      if (ev.status === "ringing" || ev.status === "in_progress") {
+        toRenderer("log", `CRM: ${ev.status} -> lead ${data.leadName || "nao casado"}`);
+      }
+      // Manda o lead casado para a UI mostrar o nome + botao "Abrir lead".
+      if (data.leadId || data.leadName) {
+        toRenderer("engine:lead", {
+          externalId: ev.externalId,
+          leadId: data.leadId || null,
+          leadName: data.leadName || null,
+        });
+      }
     }
     return data;
   } catch (e) {
@@ -85,6 +95,13 @@ function createWindow() {
     },
   });
   win.loadFile("index.html");
+
+  // Posiciona no canto superior direito pra nao cobrir o CRM no navegador.
+  try {
+    const area = screen.getPrimaryDisplay().workArea;
+    const [w] = win.getSize();
+    win.setPosition(area.x + area.width - w - 24, area.y + 24);
+  } catch {}
 }
 
 // --- IPC ---
@@ -103,6 +120,12 @@ ipcMain.handle("engine:stop", () => { if (engine) engine.stop(); return true; })
 ipcMain.handle("call:dial", (_e, number) => { ensureEngine().dial(number); return true; });
 ipcMain.handle("call:hangup", () => { if (engine) engine.hangup(); return true; });
 ipcMain.handle("call:answer", () => { if (engine) engine.answer(); return true; });
+ipcMain.handle("lead:open", (_e, leadId) => {
+  const s = loadSettings();
+  if (!leadId || !s.crmUrl) return false;
+  shell.openExternal(s.crmUrl.replace(/\/+$/, "") + "/leads/" + leadId);
+  return true;
+});
 
 app.whenReady().then(createWindow);
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

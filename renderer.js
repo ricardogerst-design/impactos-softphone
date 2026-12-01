@@ -15,6 +15,8 @@ window.addEventListener("unhandledrejection", (e) =>
 
 let connected = false; // motor ligado (botao Conectar)
 let call = null; // { direction, number, startedAt, timer }
+let leadId = null; // lead casado pelo CRM na ligacao atual
+let leadName = null;
 
 function log(msg) {
   const el = $("log");
@@ -44,8 +46,12 @@ function show(id, on) {
 function clearCall() {
   if (call?.timer) clearInterval(call.timer);
   call = null;
+  leadId = null;
+  leadName = null;
   show("incoming", false);
   show("active", false);
+  show("inOpenLead", false);
+  show("acOpenLead", false);
   show("dialer", true);
 }
 
@@ -114,13 +120,13 @@ function onCall(ev) {
   if (ev.status === "ringing") {
     call = { direction: ev.direction, number: ev.number, startedAt: null, timer: null };
     if (ev.direction === "inbound") {
-      $("inName").textContent = "Recebendo ligacao";
+      $("inName").textContent = leadName || "Recebendo ligacao";
       $("inNum").textContent = ev.number || "";
       show("incoming", true);
       show("active", false);
       show("dialer", false);
     } else {
-      $("acName").textContent = "Chamando";
+      $("acName").textContent = leadName || "Chamando";
       $("acNum").textContent = ev.number || "";
       $("acTimer").textContent = "--:--";
       show("active", true);
@@ -134,7 +140,7 @@ function onCall(ev) {
     if (!call) call = { direction: ev.direction, number: ev.number };
     show("incoming", false);
     show("dialer", false);
-    $("acName").textContent = "Em ligacao";
+    $("acName").textContent = leadName || "Em ligacao";
     $("acNum").textContent = ev.number || call.number || "";
     show("active", true);
     if (!call.startedAt) {
@@ -153,6 +159,18 @@ function onCall(ev) {
   }
 }
 
+function onLead(d) {
+  leadId = d.leadId || null;
+  leadName = d.leadName || null;
+  if (leadName) {
+    $("inName").textContent = leadName;
+    $("acName").textContent = leadName;
+  }
+  // Os botoes ficam dentro dos cards; se o card estiver oculto, nao aparecem.
+  show("inOpenLead", !!leadId);
+  show("acOpenLead", !!leadId);
+}
+
 // --- wiring ---
 $("saveCrm").onclick = saveCrm;
 $("saveSip").onclick = saveSip;
@@ -166,10 +184,13 @@ $("dial").onclick = () => {
 $("answer").onclick = () => window.sfp.answer();
 $("rejectIn").onclick = () => window.sfp.hangup();
 $("hangup").onclick = () => window.sfp.hangup();
+$("inOpenLead").onclick = () => { if (leadId) window.sfp.openLead(leadId); };
+$("acOpenLead").onclick = () => { if (leadId) window.sfp.openLead(leadId); };
 
 if (window.sfp) {
   window.sfp.onStatus(onStatus);
   window.sfp.onCall(onCall);
+  window.sfp.onLead(onLead);
   window.sfp.onLog(log);
 }
 
