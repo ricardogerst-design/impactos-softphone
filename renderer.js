@@ -1,8 +1,16 @@
-// UI do ImpactOS Softphone. Dirige o motor (baresip) via window.sfp (preload)
-// e reage aos eventos reais da ligacao.
+// UI do ImpactOS Softphone. Dirige o motor (baresip) via window.sfp (preload).
 
 const $ = (id) => document.getElementById(id);
 const show = (id, on) => $(id).classList.toggle("hidden", !on);
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), 1900);
+}
 
 function flash(msg) {
   try { $("pillTxt").textContent = msg; } catch {}
@@ -21,12 +29,10 @@ function log(msg) {
   if (!el) return;
   el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent;
 }
-
 function fmtDur(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
-
 function initials(name, number) {
   if (name) {
     const p = name.trim().split(/\s+/);
@@ -40,18 +46,20 @@ const TITLES = { dial: "Teclado", recents: "Recentes", contacts: "Contatos", set
 function setView(name) {
   for (const v of ["dial", "recents", "contacts", "settings"]) show(`view-${v}`, v === name);
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelector('[data-view="settings"]').classList.toggle("active", name === "settings");
   $("title").textContent = TITLES[name] || "";
   if (name === "recents") renderRecents();
 }
 document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 
+// Sub-abas das configuracoes
+document.querySelectorAll("#subtabs button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("#subtabs button").forEach((x) => x.classList.toggle("active", x === b));
+  for (const t of ["conta", "crm", "som", "geral"]) show(`tab-${t}`, t === b.dataset.tab);
+}));
+
 // ---------- Teclado ----------
-const KEYS = [
-  ["1", ""], ["2", "ABC"], ["3", "DEF"],
-  ["4", "GHI"], ["5", "JKL"], ["6", "MNO"],
-  ["7", "PQRS"], ["8", "TUV"], ["9", "WXYZ"],
-  ["*", ""], ["0", "+"], ["#", ""],
-];
+const KEYS = [["1",""],["2","ABC"],["3","DEF"],["4","GHI"],["5","JKL"],["6","MNO"],["7","PQRS"],["8","TUV"],["9","WXYZ"],["*",""],["0","+"],["#",""]];
 const keysEl = $("keys");
 for (const [d, l] of KEYS) {
   const b = document.createElement("button");
@@ -62,7 +70,7 @@ for (const [d, l] of KEYS) {
 }
 $("back").onclick = () => { $("number").value = $("number").value.slice(0, -1); };
 
-// ---------- Configuracoes ----------
+// ---------- Init ----------
 async function init() {
   if (!window.sfp) { flash("Falha: preload nao carregou."); return; }
   const s = await window.sfp.getSettings();
@@ -71,13 +79,15 @@ async function init() {
   $("sipDomain").value = s.sipDomain || "";
   $("sipUser").value = s.sipUser || "";
   $("sipPass").value = s.sipPass || "";
-  setDnd(!!s.dnd, false);
+  $("selRing").value = s.ringtone || "default";
+  applyDnd(!!s.dnd);
+  $("aotSwitch").classList.toggle("on", !!s.alwaysOnTop);
+  $("autoSwitch").classList.toggle("on", !!s.autoLaunch);
 
   const ready = await window.sfp.engineReady();
   show("noEngine", !ready);
   $("connectBtn").disabled = !ready;
 
-  // Auto-conecta se ja tem conta SIP configurada.
   if (ready && s.sipDomain && s.sipUser && s.sipPass) {
     toggleConnect(true);
   } else {
@@ -109,6 +119,21 @@ $("saveSip").onclick = async () => {
   ok($("saveSip"));
 };
 
+async function reconnect() {
+  if (!connected) return;
+  await window.sfp.stopEngine();
+  await window.sfp.startEngine();
+}
+async function saveAudioPref(key, val) {
+  const s = await window.sfp.getSettings();
+  s[key] = val;
+  await window.sfp.saveSettings(s);
+  if (connected) { toast("Reaplicando audio..."); await reconnect(); }
+}
+$("selMic").onchange = (e) => saveAudioPref("audioIn", e.target.value);
+$("selSpk").onchange = (e) => saveAudioPref("audioOut", e.target.value);
+$("selRing").onchange = (e) => saveAudioPref("ringtone", e.target.value);
+
 async function toggleConnect(forceOn) {
   const wantOn = forceOn === true ? true : !connected;
   if (wantOn) {
@@ -130,19 +155,38 @@ async function toggleConnect(forceOn) {
 }
 $("connectBtn").onclick = () => toggleConnect();
 
-// Nao perturbe
-function setDnd(on, save = true) {
+// ---------- Nao perturbe ----------
+function applyDnd(on) {
   $("dndSwitch").classList.toggle("on", on);
-  $("dndMini").classList.toggle("on", on);
-  if (save) window.sfp.getSettings().then((s) => { s.dnd = on; window.sfp.saveSettings(s); });
+  $("dndMini").classList.toggle("dndon", on);
+  show("dndPill", on);
+}
+async function setDnd(on) {
+  applyDnd(on);
+  const s = await window.sfp.getSettings();
+  s.dnd = on; await window.sfp.saveSettings(s);
+  toast(on ? "Nao perturbe ativado" : "Nao perturbe desativado");
 }
 $("dndSwitch").onclick = () => setDnd(!$("dndSwitch").classList.contains("on"));
-$("dndMini").onclick = () => setDnd(!$("dndMini").classList.contains("on"));
+$("dndMini").onclick = () => setDnd(!$("dndSwitch").classList.contains("on"));
+
+// ---------- Geral: sempre no topo / iniciar com Windows ----------
+$("aotSwitch").onclick = async () => {
+  const on = !$("aotSwitch").classList.contains("on");
+  $("aotSwitch").classList.toggle("on", on);
+  await window.sfp.setAlwaysOnTop(on);
+  toast(on ? "Sempre no topo ligado" : "Sempre no topo desligado");
+};
+$("autoSwitch").onclick = async () => {
+  const on = !$("autoSwitch").classList.contains("on");
+  $("autoSwitch").classList.toggle("on", on);
+  await window.sfp.setAutoLaunch(on);
+  toast(on ? "Inicia com o Windows" : "Nao inicia com o Windows");
+};
 
 // ---------- Status ----------
 function setPill(kind, text) {
-  const dot = $("pillDot");
-  dot.className = "dot" + (kind === "on" ? " on" : kind === "wait" ? " wait" : "");
+  $("pillDot").className = "dot" + (kind === "on" ? " on" : kind === "wait" ? " wait" : "");
   $("pillTxt").textContent = text;
 }
 function onStatus(st) {
@@ -150,15 +194,28 @@ function onStatus(st) {
   setPill(st.registered ? "on" : "wait", st.text || (st.registered ? "registrado" : "conectando"));
 }
 
+// ---------- Dispositivos de audio ----------
+function fillSelect(sel, items, saved) {
+  sel.innerHTML = "";
+  sel.add(new Option("Padrao do sistema", ""));
+  let found = false;
+  for (const n of items) { sel.add(new Option(n, n)); if (n === saved) found = true; }
+  if (saved && !found) sel.add(new Option(saved, saved));
+  sel.value = saved || "";
+}
+async function onDevices(d) {
+  const s = await window.sfp.getSettings();
+  fillSelect($("selMic"), d.inputs || [], s.audioIn);
+  fillSelect($("selSpk"), d.outputs || [], s.audioOut);
+}
+
 // ---------- Ligacao ----------
 function closeOverlays() {
   if (call?.timer) clearInterval(call.timer);
-  show("ovIncoming", false);
-  show("ovActive", false);
+  show("ovIncoming", false); show("ovActive", false);
   call = null; leadId = null; leadName = null;
   show("inOpenLead", false); show("acOpenLead", false);
 }
-
 function onCall(ev) {
   if (ev.status === "ringing") {
     call = { direction: ev.direction, number: ev.number, startedAt: null, timer: null };
@@ -190,11 +247,8 @@ function onCall(ev) {
     }
     return;
   }
-  if (["completed", "missed", "rejected", "failed"].includes(ev.status)) {
-    closeOverlays();
-  }
+  if (["completed", "missed", "rejected", "failed"].includes(ev.status)) closeOverlays();
 }
-
 function onLead(d) {
   leadId = d.leadId || null;
   leadName = d.leadName || null;
@@ -209,7 +263,7 @@ function onLead(d) {
 function doDial(n) {
   const num = String(n || "").trim();
   if (!num) { flash("Digite um numero."); return; }
-  if (!connected) { flash("Conecte primeiro."); setView("settings"); return; }
+  if (!connected) { toast("Conecte primeiro (Configuracoes)"); setView("settings"); return; }
   window.sfp.dial(num);
 }
 $("dial").onclick = () => doDial($("number").value);
@@ -221,42 +275,33 @@ $("acOpenLead").onclick = () => leadId && window.sfp.openLead(leadId);
 
 // ---------- Recentes ----------
 function timeAgo(ts) {
-  const diff = Date.now() - ts;
-  const min = Math.floor(diff / 60000);
+  const min = Math.floor((Date.now() - ts) / 60000);
   if (min < 1) return "agora";
   if (min < 60) return `${min} min`;
   const h = Math.floor(min / 60);
   if (h < 24) return `${h} h`;
   return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
-const ARROW_IN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7l10 10"/><path d="M17 7v10H7"/></svg>`;
-const ARROW_OUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 17L7 7"/><path d="M7 17V7h10"/></svg>`;
-const ARROW_MISS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7l10 10"/><path d="M17 7v10H7"/></svg>`;
+const A_IN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7l10 10"/><path d="M17 7v10H7"/></svg>`;
+const A_OUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 17L7 7"/><path d="M7 17V7h10"/></svg>`;
 const PHONE = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.3 21 3 13.7 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1l-2.3 2.2z"/></svg>`;
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
 async function renderRecents() {
   const list = await window.sfp.getRecents();
   const el = $("recentsList");
-  if (!list.length) {
-    el.innerHTML = `<div class="empty">${PHONE}<div>Sem chamadas ainda</div></div>`;
-    return;
-  }
+  if (!list.length) { el.innerHTML = `<div class="empty">${PHONE}<div>Sem chamadas ainda</div></div>`; return; }
   el.innerHTML = list.map((r) => {
     const miss = r.status === "missed" || r.status === "rejected" || r.status === "failed";
     const cls = miss ? "miss" : r.direction === "inbound" ? "in" : "out";
-    const icon = miss ? ARROW_MISS : r.direction === "inbound" ? ARROW_IN : ARROW_OUT;
-    const title = r.leadName || r.number || "Desconhecido";
+    const icon = r.direction === "inbound" ? A_IN : A_OUT;
+    const title = esc(r.leadName || r.number || "Desconhecido");
     const dur = miss ? "nao atendida" : (r.durationSec ? fmtDur(r.durationSec * 1000) : "-");
-    const sub = `${r.leadName ? (r.number || "") + " · " : ""}${timeAgo(r.at)} · ${dur}`;
-    return `<div class="rec">
-      <div class="av ${cls}">${icon}</div>
-      <div class="meta"><div class="t">${title}</div><div class="s">${sub}</div></div>
-      <button class="cb" data-num="${r.number || ""}">${PHONE}</button>
-    </div>`;
+    const sub = `${r.leadName ? esc(r.number || "") + " · " : ""}${timeAgo(r.at)} · ${dur}`;
+    return `<div class="rec"><div class="av ${cls}">${icon}</div><div class="meta"><div class="t">${title}</div><div class="s">${sub}</div></div><button class="cb" data-num="${esc(r.number || "")}">${PHONE}</button></div>`;
   }).join("");
   el.querySelectorAll(".cb").forEach((b) => (b.onclick = () => {
-    const n = b.dataset.num;
-    if (!n) return;
+    const n = b.dataset.num; if (!n) return;
     setView("dial"); $("number").value = n; doDial(n);
   }));
 }
@@ -267,6 +312,7 @@ if (window.sfp) {
   window.sfp.onStatus(onStatus);
   window.sfp.onCall(onCall);
   window.sfp.onLead(onLead);
+  window.sfp.onDevices(onDevices);
   window.sfp.onRecents(renderRecents);
   window.sfp.onLog(log);
 }

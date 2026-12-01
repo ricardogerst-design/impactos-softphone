@@ -28,9 +28,11 @@ const CRM = {
   FAILED: "failed",
 };
 
-function buildConfig({ audioPath }) {
+function buildConfig({ audioPath, audioIn, audioOut, ringtone }) {
   // audioPath aponta para os .wav (ring/busy) que vem junto do motor.
   const ap = audioPath ? audioPath.replace(/\\/g, "/") : "";
+  const outDev = audioOut || "default";
+  const inDev = audioIn || "default";
   return `#
 # baresip - ImpactOS Softphone (gerado automaticamente; nao editar a mao)
 #
@@ -43,9 +45,9 @@ call_hold_other_calls	yes
 call_accept		no
 
 ${ap ? `audio_path\t\t${ap}` : "#audio_path"}
-audio_player		wasapi,default
-audio_source		wasapi,default
-audio_alert		wasapi,default
+audio_player		wasapi,${outDev}
+audio_source		wasapi,${inDev}
+audio_alert		wasapi,${outDev}
 audio_level		no
 ausrc_format		s16
 auplay_format		s16
@@ -82,6 +84,7 @@ module_app		netroam.dll
 ctrl_tcp_listen		${CTRL_HOST}:${CTRL_PORT}
 
 opus_bitrate		28000
+ring_aufile		${ringtone === "none" ? "none" : "ring.wav"}
 `;
 }
 
@@ -112,6 +115,7 @@ class Engine extends EventEmitter {
     this.calls = new Map(); // id -> { direction, number, establishedAt, ringingSent, terminal }
     this.running = false;
     this._reconnectTimer = null;
+    this.devices = { inputs: [], outputs: [] }; // dispositivos de audio detectados
   }
 
   log(msg) {
@@ -122,18 +126,22 @@ class Engine extends EventEmitter {
     return !!this.enginePath && fs.existsSync(this.enginePath);
   }
 
-  start(sip) {
+  start(opts) {
     if (this.running) this.stop();
     if (!this.engineReady()) {
       this.emit("status", { registered: false, text: "Motor nao encontrado. Rode `npm run engine:fetch`." });
       return;
     }
+    this.devices = { inputs: [], outputs: [] };
     const engineRoot = path.dirname(this.enginePath);
     const audioPath = path.join(engineRoot, "share", "baresip");
 
     fs.mkdirSync(this.configDir, { recursive: true });
-    fs.writeFileSync(path.join(this.configDir, "config"), buildConfig({ audioPath }));
-    fs.writeFileSync(path.join(this.configDir, "accounts"), buildAccounts(sip));
+    fs.writeFileSync(
+      path.join(this.configDir, "config"),
+      buildConfig({ audioPath, audioIn: opts.audioIn, audioOut: opts.audioOut, ringtone: opts.ringtone })
+    );
+    fs.writeFileSync(path.join(this.configDir, "accounts"), buildAccounts(opts));
 
     this.emit("status", { registered: false, text: "Subindo o motor..." });
     this.proc = spawn(this.enginePath, ["-f", this.configDir], {
@@ -174,6 +182,16 @@ class Engine extends EventEmitter {
       this.log(line.trim());
       if (/registered successfully/i.test(line)) {
         this.emit("status", { registered: true, text: "Registrado no FalePaco." });
+      }
+      // Dispositivos de audio detectados pelo wasapi na inicializacao.
+      const md = line.match(/wasapi\/device\/(play|src):\s*(.+)$/i);
+      if (md) {
+        const name = md[2].replace(/\s*\(\{.*\}\)\s*$/, "").trim();
+        const arr = md[1].toLowerCase() === "play" ? this.devices.outputs : this.devices.inputs;
+        if (name && !arr.includes(name)) arr.push(name);
+      }
+      if (/baresip is ready/i.test(line)) {
+        this.emit("devices", { inputs: [...this.devices.inputs], outputs: [...this.devices.outputs] });
       }
     }
   }

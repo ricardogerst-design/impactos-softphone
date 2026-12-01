@@ -96,6 +96,7 @@ function ensureEngine() {
   engine = new Engine({ enginePath: ENGINE_EXE, configDir: CONFIG_DIR() });
   engine.on("log", (m) => toRenderer("log", m));
   engine.on("status", (st) => toRenderer("engine:status", st));
+  engine.on("devices", (d) => toRenderer("engine:devices", d));
   engine.on("call", async (ev) => {
     const s = loadSettings();
     // Nao perturbe: recusa ligacao recebida automaticamente.
@@ -129,11 +130,15 @@ function ensureEngine() {
 }
 
 function createWindow() {
+  const s = loadSettings();
   win = new BrowserWindow({
-    width: 440,
-    height: 720,
+    width: 560,
+    height: 800,
+    minWidth: 480,
+    minHeight: 620,
     resizable: true,
     title: "ImpactOS Softphone",
+    alwaysOnTop: !!s.alwaysOnTop,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -159,7 +164,10 @@ ipcMain.handle("engine:start", () => {
   if (!s.sipDomain || !s.sipUser || !s.sipPass) {
     return { ok: false, error: "Preencha dominio, usuario e senha SIP." };
   }
-  ensureEngine().start({ domain: s.sipDomain, user: s.sipUser, pass: s.sipPass });
+  ensureEngine().start({
+    domain: s.sipDomain, user: s.sipUser, pass: s.sipPass,
+    audioIn: s.audioIn, audioOut: s.audioOut, ringtone: s.ringtone,
+  });
   return { ok: true };
 });
 ipcMain.handle("engine:stop", () => { if (engine) engine.stop(); return true; });
@@ -177,8 +185,21 @@ ipcMain.handle("recents:clear", () => {
   try { fs.writeFileSync(RECENTS_FILE(), "[]"); } catch {}
   return true;
 });
+ipcMain.handle("win:alwaysOnTop", (_e, on) => {
+  if (win) win.setAlwaysOnTop(!!on);
+  const s = loadSettings(); s.alwaysOnTop = !!on; saveSettings(s);
+  return true;
+});
+ipcMain.handle("app:autoLaunch", (_e, on) => {
+  app.setLoginItemSettings({ openAtLogin: !!on });
+  const s = loadSettings(); s.autoLaunch = !!on; saveSettings(s);
+  return true;
+});
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  try { app.setLoginItemSettings({ openAtLogin: !!loadSettings().autoLaunch }); } catch {}
+  createWindow();
+});
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on("window-all-closed", () => {
   if (engine) engine.stop();
