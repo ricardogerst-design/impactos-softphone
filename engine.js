@@ -220,9 +220,8 @@ class Engine extends EventEmitter {
     this.sock = sock;
     sock.on("connect", () => {
       this.log("ctrl_tcp conectado");
-      this.emit("status", { registered: false, text: "Motor no ar, registrando..." });
-      // O registro pode ter acontecido ANTES da gente conectar aqui (acontece em
-      // ~30ms). Entao perguntamos o status atual em vez de so esperar o evento.
+      // NAO rebaixar o status aqui: o registro pode ter acontecido ANTES de a
+      // gente conectar (~30ms). So perguntamos o status atual (reginfo).
       this._send("reginfo");
       setTimeout(() => this._send("reginfo"), 1500);
       setTimeout(() => this._send("reginfo"), 4000);
@@ -260,7 +259,8 @@ class Engine extends EventEmitter {
   _handleMessage(msg) {
     if (msg.response) {
       // Resposta do reginfo: se algum ramal esta "OK ... Expires Ns", registrado.
-      const data = typeof msg.data === "string" ? msg.data : "";
+      // Limpa os codigos de cor ANSI (o "OK" vem colado neles, ex.: "\x1b[32mOK").
+      const data = (typeof msg.data === "string" ? msg.data : "").replace(/\u001B\[[0-9;]*m/g, "");
       if (/Expires\s+\d+\s*s/i.test(data) && /\bOK\b/.test(data)) {
         this.emit("status", { registered: true, text: "Registrado." });
       }
