@@ -191,7 +191,14 @@ function setPill(kind, text) {
 }
 function onStatus(st) {
   $("sideDot").classList.toggle("on", !!st.registered);
-  setPill(st.registered ? "on" : "wait", st.text || (st.registered ? "registrado" : "conectando"));
+  if (st.registered) {
+    setPill("on", "online");
+    return;
+  }
+  // Fora do ar: mostra erro se houver, senao "conectando..." (nada de provedor).
+  const t = String(st.text || "");
+  const isError = /falha|nao encontrado|erro/i.test(t);
+  setPill("wait", isError ? t : "conectando...");
 }
 
 // ---------- Dispositivos de audio ----------
