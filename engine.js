@@ -168,7 +168,8 @@ class Engine extends EventEmitter {
     this.running = true;
 
     this.proc.stdout.on("data", (d) => this._onEngineStdout(d.toString()));
-    this.proc.stderr.on("data", (d) => this.log("engine: " + d.toString().trim()));
+    // O "registered successfully" sai no stderr; passamos pelo mesmo parser.
+    this.proc.stderr.on("data", (d) => this._onEngineStdout(d.toString()));
     this.proc.on("exit", (code) => {
       this.log(`baresip saiu (code=${code})`);
       this.running = false;
@@ -220,6 +221,11 @@ class Engine extends EventEmitter {
     sock.on("connect", () => {
       this.log("ctrl_tcp conectado");
       this.emit("status", { registered: false, text: "Motor no ar, registrando..." });
+      // O registro pode ter acontecido ANTES da gente conectar aqui (acontece em
+      // ~30ms). Entao perguntamos o status atual em vez de so esperar o evento.
+      this._send("reginfo");
+      setTimeout(() => this._send("reginfo"), 1500);
+      setTimeout(() => this._send("reginfo"), 4000);
     });
     sock.on("data", (d) => this._onCtrlData(d));
     sock.on("error", () => {});
@@ -252,7 +258,14 @@ class Engine extends EventEmitter {
   }
 
   _handleMessage(msg) {
-    if (msg.response) return; // resposta de comando nosso; ignoramos aqui
+    if (msg.response) {
+      // Resposta do reginfo: se algum ramal esta "OK ... Expires Ns", registrado.
+      const data = typeof msg.data === "string" ? msg.data : "";
+      if (/Expires\s+\d+\s*s/i.test(data) && /\bOK\b/.test(data)) {
+        this.emit("status", { registered: true, text: "Registrado." });
+      }
+      return;
+    }
     const type = msg.type || msg.event;
     if (!type) return;
 
