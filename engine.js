@@ -10,7 +10,7 @@
 //
 // Formato do ctrl_tcp: netstring "<tamanho>:<json>," nos dois sentidos.
 
-const { spawn } = require("node:child_process");
+const { spawn, execFileSync } = require("node:child_process");
 const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -154,6 +154,11 @@ class Engine extends EventEmitter {
       })
     );
     fs.writeFileSync(path.join(this.configDir, "accounts"), buildAccounts(opts));
+
+    // Mata qualquer baresip orfao (de sessoes/crashes anteriores) para liberar
+    // a porta de controle; senao o nosso motor nao sobe o ctrl_tcp e trava em
+    // "conectando...".
+    try { execFileSync("taskkill", ["/F", "/IM", "baresip.exe", "/T"], { stdio: "ignore" }); } catch {}
 
     this.emit("status", { registered: false, text: "Subindo o motor..." });
     this.proc = spawn(this.enginePath, ["-f", this.configDir], {

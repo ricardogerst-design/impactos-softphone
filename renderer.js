@@ -49,6 +49,7 @@ function setView(name) {
   document.querySelector('[data-view="settings"]').classList.toggle("active", name === "settings");
   $("title").textContent = TITLES[name] || "";
   if (name === "recents") renderRecents();
+  if (name === "dial") setTimeout(() => { try { $("number").focus(); } catch {} }, 0);
 }
 document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 
@@ -58,17 +59,58 @@ document.querySelectorAll("#subtabs button").forEach((b) => (b.onclick = () => {
   for (const t of ["conta", "crm", "som", "geral"]) show(`tab-${t}`, t === b.dataset.tab);
 }));
 
-// ---------- Teclado ----------
+// ---------- Teclado + som de discagem (DTMF) ----------
+const DTMF = {
+  "1":[697,1209],"2":[697,1336],"3":[697,1477],
+  "4":[770,1209],"5":[770,1336],"6":[770,1477],
+  "7":[852,1209],"8":[852,1336],"9":[852,1477],
+  "*":[941,1209],"0":[941,1336],"#":[941,1477],
+};
+let actx;
+function playDtmf(k) {
+  const pair = DTMF[k];
+  if (!pair) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    const now = actx.currentTime, dur = 0.13;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    g.connect(actx.destination);
+    for (const f of pair) {
+      const o = actx.createOscillator();
+      o.type = "sine"; o.frequency.value = f; o.connect(g);
+      o.start(now); o.stop(now + dur);
+    }
+  } catch {}
+}
+
 const KEYS = [["1",""],["2","ABC"],["3","DEF"],["4","GHI"],["5","JKL"],["6","MNO"],["7","PQRS"],["8","TUV"],["9","WXYZ"],["*",""],["0","+"],["#",""]];
 const keysEl = $("keys");
 for (const [d, l] of KEYS) {
   const b = document.createElement("button");
   b.className = "key";
   b.innerHTML = `<span class="d">${d}</span><span class="l">${l}</span>`;
-  b.onclick = () => { $("number").value += d; };
+  b.onclick = () => { playDtmf(d); $("number").value += d; };
   keysEl.appendChild(b);
 }
 $("back").onclick = () => { $("number").value = $("number").value.slice(0, -1); };
+
+// Teclado fisico: digita o numero (so na tela do discador, sem ligacao aberta).
+const DIALABLE = /^[0-9*#+]$/;
+document.addEventListener("keydown", (e) => {
+  const dialVisible = !$("view-dial").classList.contains("hidden");
+  const inCall = !$("ovIncoming").classList.contains("hidden") || !$("ovActive").classList.contains("hidden");
+  if (!dialVisible || inCall) return;
+  const ae = document.activeElement;
+  if (ae && ae.tagName === "INPUT" && ae.id !== "number") return; // nao atrapalha campos de config
+  const num = $("number");
+  if (e.key === "Enter") { e.preventDefault(); doDial(num.value); return; }
+  if (e.key === "Backspace") { e.preventDefault(); num.value = num.value.slice(0, -1); return; }
+  if (DIALABLE.test(e.key)) { e.preventDefault(); playDtmf(e.key); num.value += e.key; return; }
+  if (e.key.length === 1) e.preventDefault(); // bloqueia letras no campo de numero
+});
 
 // ---------- Init ----------
 async function init() {
