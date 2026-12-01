@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ImpactOS Softphone</title>
+    <style>
+      :root {
+        --brand: #6b2fd1;
+        --ink: #17151f;
+        --muted: #6b6676;
+        --line: #e6e2ea;
+        --canvas: #f6f4f9;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        color: var(--ink);
+        background: #fff;
+        font-size: 14px;
+      }
+      header {
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      header .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+      header .dot.on { background: #22c55e; }
+      header b { font-size: 15px; }
+      main { padding: 16px; }
+      section { margin-bottom: 18px; }
+      label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+      input {
+        width: 100%;
+        padding: 9px 10px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        font-size: 14px;
+        margin-bottom: 8px;
+      }
+      input.num { font-size: 20px; text-align: center; letter-spacing: 1px; font-family: ui-monospace, monospace; }
+      button {
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-primary { background: var(--brand); color: #fff; }
+      .btn-ghost { background: var(--canvas); color: var(--ink); border: 1px solid var(--line); }
+      .btn-danger { background: #ef4444; color: #fff; }
+      .btn-green { background: #22c55e; color: #fff; }
+      .row { display: flex; gap: 8px; }
+      .row > * { flex: 1; }
+      .muted { color: var(--muted); font-size: 12px; }
+      .status {
+        margin-top: 10px;
+        padding: 10px;
+        border-radius: 10px;
+        background: var(--canvas);
+        border: 1px solid var(--line);
+        min-height: 40px;
+        font-size: 13px;
+      }
+      .proto {
+        background: #fff7ed;
+        border: 1px solid #fed7aa;
+        color: #9a3412;
+        padding: 8px 10px;
+        border-radius: 10px;
+        font-size: 12px;
+        margin-bottom: 14px;
+      }
+      details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+      .log { font-family: ui-monospace, monospace; font-size: 11px; white-space: pre-wrap; color: var(--muted); max-height: 140px; overflow: auto; margin-top: 6px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="dot" id="dot"></span>
+      <b>ImpactOS Softphone</b>
+    </header>
+    <main>
+      <div class="proto">
+        Protótipo: ainda <b>não liga de verdade</b> (sem motor SIP). Serve para provar o
+        registro no CRM: ao "ligar/receber" aqui, a ligação aparece no lead e o screen-pop
+        abre no CRM. O áudio real (FalePaco) é o próximo passo.
+      </div>
+
+      <section>
+        <details id="cfg">
+          <summary>Conexão com o CRM</summary>
+          <div style="margin-top: 8px">
+            <label>Endereço do CRM</label>
+            <input id="crmUrl" placeholder="https://grandeimpacto.com.br" />
+            <label>Token do dispositivo (Configurar → Softphone)</label>
+            <input id="token" placeholder="sfp_..." />
+            <button class="btn-ghost" id="saveCfg">Salvar</button>
+          </div>
+        </details>
+      </section>
+
+      <section>
+        <details id="sipCfg">
+          <summary>Conta SIP (FalePaco) — usada pelo motor de áudio (em construção)</summary>
+          <div style="margin-top: 8px">
+            <div class="muted" style="margin-bottom: 8px">
+              Fica só neste computador. É a mesma conta que você usa no MicroSIP.
+            </div>
+            <label>Domínio / servidor</label>
+            <input id="sipDomain" placeholder="ex.: seu-id.falepaco.com.br" />
+            <label>Usuário</label>
+            <input id="sipUser" placeholder="ex.: 1001" />
+            <label>Senha</label>
+            <input id="sipPass" type="password" placeholder="senha do ramal" />
+            <button class="btn-ghost" id="saveSip">Salvar conta SIP</button>
+          </div>
+        </details>
+      </section>
+
+      <section>
+        <label>Número</label>
+        <input id="number" class="num" placeholder="(11) 99999-0000" />
+        <div class="row">
+          <button class="btn-primary" id="callOut">Ligar</button>
+          <button class="btn-ghost" id="callIn">Simular recebida</button>
+        </div>
+        <div class="row" style="margin-top: 8px">
+          <button class="btn-green" id="answer" disabled>Atender</button>
+          <button class="btn-danger" id="hangup" disabled>Desligar</button>
+        </div>
+        <div class="status" id="status">Pronto.</div>
+      </section>
+
+      <details>
+        <summary>Registro</summary>
+        <div class="log" id="log"></div>
+      </details>
+    </main>
+    <script src="renderer.js"></script>
+  </body>
+</html>

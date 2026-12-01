@@ -1,0 +1,16 @@
+{
+  "name": "impactos-softphone",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Softphone do ImpactOS (protótipo). Registra as ligações no CRM. O motor SIP real (FalePaco) entra no próximo incremento.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}

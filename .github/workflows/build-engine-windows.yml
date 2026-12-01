@@ -1,0 +1,97 @@
+# Compila o motor SIP (baresip) para Windows na nuvem do GitHub.
+#
+# Por que isto existe: o baresip não tem binário pronto confiável para Windows,
+# então NÓS compilamos uma vez — mas numa máquina do GitHub, não na do Ricardo.
+# O resultado (baresip.exe + DLLs) sai como "artifact" para baixar. Esse binário
+# depois é embutido no instalador do softphone; o cliente final NUNCA compila nada.
+#
+# É esperado iterar: a primeira execução pode falhar em algum detalhe (uma lib
+# faltando, um módulo). Os logs dizem exatamente o quê, e a gente ajusta.
+#
+# Dispara: manualmente (aba Actions → Run workflow) ou a cada push que mexa aqui.
+
+name: build-engine-windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-engine-windows.yml"
+      - "engine/**"
+
+jobs:
+  baresip-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Ambiente MinGW (UCRT64) com pacman, igual ao MSYS2 local.
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            base-devel
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-ntldd
+
+      # libre (libre): dependência base do baresip. 'rem' já vem embutido nas
+      # versões recentes. Instalamos num prefixo local para o baresip achar.
+      - name: Build libre
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/baresip/re.git
+          cmake -S re -B re/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/dist-re"
+          cmake --build re/build
+          cmake --install re/build
+
+      # baresip: aponta para o libre que acabamos de instalar.
+      - name: Build baresip
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/baresip/baresip.git
+          cmake -S baresip -B baresip/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/dist-re" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/dist-baresip"
+          cmake --build baresip/build
+          cmake --install baresip/build
+
+      # Junta o .exe, os módulos (.dll do baresip, inclui ctrl_tcp e áudio) e as
+      # DLLs do sistema (MinGW/OpenSSL/Opus) numa pasta que roda sozinha.
+      - name: Collect binaries + DLLs
+        run: |
+          set -e
+          OUT="$PWD/engine-out"
+          mkdir -p "$OUT/modules"
+          # baresip.exe pode estar em dist-baresip/bin ou no build
+          cp "$(find dist-baresip baresip/build -name 'baresip.exe' | head -1)" "$OUT/"
+          # módulos (.dll) do baresip
+          find dist-baresip baresip/build -name '*.dll' -path '*module*' -exec cp {} "$OUT/modules/" \; || true
+          find baresip/build/modules -name '*.dll' -exec cp {} "$OUT/modules/" \; 2>/dev/null || true
+          # DLLs de sistema de que o baresip.exe depende (recursivo)
+          ntldd -R "$OUT/baresip.exe" \
+            | grep -i mingw \
+            | awk '{print $3}' \
+            | while read -r dll; do [ -f "$dll" ] && cp "$dll" "$OUT/"; done
+          echo "=== Conteúdo final ==="
+          ls -la "$OUT" "$OUT/modules"
+
+      - name: Upload engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: baresip-windows
+          path: engine-out/**
+          if-no-files-found: error
