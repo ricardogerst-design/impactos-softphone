@@ -1,0 +1,18 @@
+// Ponte segura entre o renderer (UI) e o processo principal.
+// Expoe window.sfp com metodos de comando e assinatura de eventos.
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("sfp", {
+  getSettings: () => ipcRenderer.invoke("settings:get"),
+  saveSettings: (s) => ipcRenderer.invoke("settings:save", s),
+  engineReady: () => ipcRenderer.invoke("engine:ready"),
+  startEngine: () => ipcRenderer.invoke("engine:start"),
+  stopEngine: () => ipcRenderer.invoke("engine:stop"),
+  dial: (number) => ipcRenderer.invoke("call:dial", number),
+  hangup: () => ipcRenderer.invoke("call:hangup"),
+  answer: () => ipcRenderer.invoke("call:answer"),
+
+  onStatus: (cb) => ipcRenderer.on("engine:status", (_e, st) => cb(st)),
+  onCall: (cb) => ipcRenderer.on("engine:call", (_e, ev) => cb(ev)),
+  onLog: (cb) => ipcRenderer.on("log", (_e, m) => cb(m)),
+});

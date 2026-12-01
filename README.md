@@ -1,42 +1,51 @@
-# ImpactOS Softphone (protótipo)
+# ImpactOS Softphone
 
-Softphone próprio do ImpactOS. **Este é o esqueleto (passo 2a):** ainda **não faz a
-ligação de verdade** (sem motor SIP). Ele prova o fluxo de integração com o CRM:
-ao "ligar" ou "receber" aqui, o evento vai para o CRM, que casa com o lead pelo
-telefone, registra a chamada no histórico e abre o screen-pop.
+Softphone próprio do ImpactOS: app de desktop (Electron) que liga de verdade via
+SIP (motor **baresip**) e registra tudo no CRM (histórico do lead + screen-pop).
 
-## Rodar
+Arquitetura: o app Electron **sobe o baresip** como processo filho e o controla
+pelo canal **ctrl_tcp** (JSON). Os eventos reais da ligação
+(tocando / atendida / encerrada) viram chamadas ao `/api/phone/events` do CRM.
+A conta SIP fica **só na máquina do usuário** (nunca vai para o repositório nem
+para o servidor).
 
-Precisa de Node.js instalado (Windows).
+## Requisitos (dev)
+
+- Node.js (Windows).
+- [GitHub CLI](https://cli.github.com) logado (`gh auth login`) — usado para
+  baixar o motor compilado no CI.
+
+## Rodar (dev)
 
 ```
-cd softphone
 npm install
+npm run engine:fetch   # baixa o baresip (motor) do último build do CI -> ./engine
 npm start
 ```
 
+> `engine/` não fica no repositório (é grande e por plataforma). Em dev você baixa
+> com `engine:fetch`; no instalador final o motor vem embutido.
+
 ## Usar
 
-1. No ImpactOS, vá em **Configurar → Softphone**, gere o token e copie.
-2. No app, abra "Conexão com o CRM", cole o **Endereço do CRM**
-   (`https://grandeimpacto.com.br`) e o **token**, e Salvar.
-3. Digite um número de um lead que exista no CRM:
-   - **Ligar** → simula uma ligação de saída. "Atender" e "Desligar" fecham o ciclo;
-     a chamada aparece no histórico do lead.
-   - **Simular recebida** → simula uma ligação de entrada; o **screen-pop** deve
-     abrir no CRM (com a aba do ImpactOS aberta no navegador).
+1. No ImpactOS: **Configurar → Softphone**, gere o token e copie.
+2. No app, em **Conexão com o CRM**, cole o endereço (`https://grandeimpacto.com.br`)
+   e o token. Salvar.
+3. Em **Conta SIP (FalePaco)**, preencha domínio + usuário + senha (os mesmos do
+   MicroSIP). Salvar.
+4. Clique **Conectar** — o indicador fica verde quando registra.
+5. Ligar: digite o número e **Ligar**. Receber: o card verde aparece com
+   **Atender / Recusar**. Toda ligação aparece no histórico do lead no CRM e, nas
+   recebidas/em andamento, abre o screen-pop.
 
-## Próximo passo (passo 2b): motor SIP real
+## Motor (baresip)
 
-A camada que fala com o CRM (`renderer.js` → `sendEvent`) já está pronta e não muda.
-Falta plugar um **motor SIP** que registre no FalePaco (domínio + usuário + senha) e
-cuide do áudio. Candidatos:
+Compilado na nuvem pelo GitHub Actions
+(`.github/workflows/build-engine-windows.yml`, MSYS2/UCRT64): produz o artifact
+`baresip-windows` (baresip.exe + DLLs + sons). Build estático, com os módulos
+`ctrl_tcp` (controle), `wasapi` (áudio), `g711`/`opus` (codecs) embutidos.
 
-- **baresip** (open source): roda headless, tem interface de controle (ctrl_tcp) e
-  emite eventos de chamada em JSON — o `main.js` o controlaria e, nos eventos reais
-  (ringing/established/closed), chamaria o mesmo `sendEvent`.
-- **PJSUA** (PJSIP): mesma ideia via CLI/telnet.
-- **Linphone SDK**: mais integrado, mais pesado.
+## Empacotar instalador (próximo passo)
 
-Decisão de licença: manter este app **open source** cumpre a GPL dos motores sem
-licença comercial paga.
+Falta um workflow de empacotamento (electron-builder) que junta o app + o motor
+num instalador `.exe` por plataforma — aí o cliente só instala e digita o login SIP.

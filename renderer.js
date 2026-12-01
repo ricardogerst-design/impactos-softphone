@@ -1,138 +1,148 @@
-// Protótipo do softphone: pareia com o CRM e SIMULA o ciclo de uma ligação,
-// mandando os eventos para /api/phone/events. Prova o fluxo (registro no lead +
-// screen-pop) sem o motor SIP. Quando o motor entrar, estas mesmas chamadas a
-// sendEvent() passam a ser disparadas pelo estado REAL da ligação.
+// UI do softphone. Dirige o motor (baresip) pelo processo principal via
+// window.sfp (preload) e reage aos eventos reais da ligacao.
 
 const $ = (id) => document.getElementById(id);
 
-const store = {
-  get crmUrl() {
-    return (localStorage.getItem("crmUrl") || "https://grandeimpacto.com.br").replace(/\/+$/, "");
-  },
-  get token() {
-    return localStorage.getItem("deviceToken") || "";
-  },
-};
-
-let current = null; // { externalId, number, direction, answeredAt }
+let connected = false; // motor ligado (botao Conectar)
+let call = null; // { direction, number, startedAt, timer }
 
 function log(msg) {
   const el = $("log");
   el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent;
 }
 
-function setStatus(msg) {
-  $("status").textContent = msg;
+function fmtTime(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const mm = String(Math.floor(s / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
 }
 
-function refreshDot() {
-  $("dot").classList.toggle("on", !!store.token);
+function show(id, on) {
+  $(id).classList.toggle("hidden", !on);
 }
 
-function loadCfg() {
-  $("crmUrl").value = store.crmUrl;
-  $("token").value = store.token;
-  if (!store.token) $("cfg").open = true;
-  // Conta SIP (guardada só localmente; usada pelo motor de áudio quando entrar).
-  $("sipDomain").value = localStorage.getItem("sipDomain") || "";
-  $("sipUser").value = localStorage.getItem("sipUser") || "";
-  $("sipPass").value = localStorage.getItem("sipPass") || "";
-  refreshDot();
+function clearCall() {
+  if (call?.timer) clearInterval(call.timer);
+  call = null;
+  show("incoming", false);
+  show("active", false);
+  show("dialer", true);
 }
 
-async function sendEvent(status, extra = {}) {
-  if (!store.token) {
-    setStatus("Configure o endereço do CRM e o token primeiro.");
-    $("cfg").open = true;
-    return null;
+async function init() {
+  const s = await window.sfp.getSettings();
+  $("crmUrl").value = s.crmUrl || "https://grandeimpacto.com.br";
+  $("token").value = s.deviceToken || "";
+  $("sipDomain").value = s.sipDomain || "";
+  $("sipUser").value = s.sipUser || "";
+  $("sipPass").value = s.sipPass || "";
+  if (!s.deviceToken) $("cfgCrm").open = true;
+  if (!s.sipDomain) $("cfgSip").open = true;
+
+  const ready = await window.sfp.engineReady();
+  show("noEngine", !ready);
+  $("connectBtn").disabled = !ready;
+}
+
+async function saveCrm() {
+  const s = await window.sfp.getSettings();
+  s.crmUrl = $("crmUrl").value.trim();
+  s.deviceToken = $("token").value.trim();
+  await window.sfp.saveSettings(s);
+  log("Conexao com o CRM salva.");
+}
+
+async function saveSip() {
+  const s = await window.sfp.getSettings();
+  s.sipDomain = $("sipDomain").value.trim();
+  s.sipUser = $("sipUser").value.trim();
+  s.sipPass = $("sipPass").value.trim();
+  await window.sfp.saveSettings(s);
+  log("Conta SIP salva (so neste computador).");
+}
+
+async function toggleConnect() {
+  if (!connected) {
+    const r = await window.sfp.startEngine();
+    if (!r.ok) { $("reg").textContent = r.error; return; }
+    connected = true;
+    $("connectBtn").textContent = "Desconectar";
+  } else {
+    await window.sfp.stopEngine();
+    connected = false;
+    $("connectBtn").textContent = "Conectar";
+    $("dot").classList.remove("on");
+    $("reg").textContent = "desconectado";
+    clearCall();
   }
-  const body = {
-    externalId: current.externalId,
-    direction: current.direction,
-    number: current.number,
-    status,
-    ...extra,
-  };
-  try {
-    const res = await fetch(`${store.crmUrl}/api/phone/events`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-device-token": store.token },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      log(`ERRO ${res.status}: ${data.error || "falha"}`);
-      setStatus(`Erro: ${data.error || res.status}`);
-      return null;
+}
+
+function onStatus(st) {
+  $("dot").classList.toggle("on", !!st.registered);
+  if (st.text) $("reg").textContent = st.text;
+}
+
+function onCall(ev) {
+  // ev = { externalId, direction, number, status, durationSec }
+  if (ev.status === "ringing") {
+    call = { direction: ev.direction, number: ev.number, startedAt: null, timer: null };
+    if (ev.direction === "inbound") {
+      $("inName").textContent = "Recebendo ligacao";
+      $("inNum").textContent = ev.number || "";
+      show("incoming", true);
+      show("active", false);
+      show("dialer", false);
+    } else {
+      $("acName").textContent = "Chamando";
+      $("acNum").textContent = ev.number || "";
+      $("acTimer").textContent = "--:--";
+      show("active", true);
+      show("incoming", false);
+      show("dialer", false);
     }
-    log(`${status} → lead: ${data.leadName || "não casado"}`);
-    return data;
-  } catch (e) {
-    log(`ERRO de rede: ${e.message}`);
-    setStatus("Sem conexão com o CRM.");
-    return null;
-  }
-}
-
-function startCall(direction) {
-  const number = $("number").value.trim();
-  if (!number) {
-    setStatus("Digite um número.");
     return;
   }
-  current = {
-    externalId: "proto_" + Math.random().toString(36).slice(2, 12),
-    number,
-    direction,
-    answeredAt: null,
-  };
-  $("answer").disabled = false;
-  $("hangup").disabled = false;
-  $("callOut").disabled = true;
-  $("callIn").disabled = true;
-  setStatus(direction === "inbound" ? `Recebendo de ${number}…` : `Chamando ${number}…`);
-  sendEvent("ringing").then((d) => {
-    if (d && d.leadName) setStatus(`${direction === "inbound" ? "Recebendo" : "Chamando"}: ${d.leadName}`);
-  });
+
+  if (ev.status === "in_progress") {
+    if (!call) call = { direction: ev.direction, number: ev.number };
+    show("incoming", false);
+    show("dialer", false);
+    $("acName").textContent = "Em ligacao";
+    $("acNum").textContent = ev.number || call.number || "";
+    show("active", true);
+    if (!call.startedAt) {
+      call.startedAt = Date.now();
+      call.timer = setInterval(() => {
+        $("acTimer").textContent = fmtTime(Date.now() - call.startedAt);
+      }, 500);
+    }
+    return;
+  }
+
+  if (["completed", "missed", "rejected", "failed"].includes(ev.status)) {
+    const label = ev.status === "completed" ? `Encerrada (${ev.durationSec || 0}s)` : "Nao atendida / perdida";
+    log(label + (ev.number ? ` · ${ev.number}` : ""));
+    clearCall();
+  }
 }
 
-async function answer() {
-  if (!current) return;
-  current.answeredAt = Date.now();
-  setStatus("Em ligação…");
-  await sendEvent("in_progress");
-}
-
-async function hangup() {
-  if (!current) return;
-  const durationSec = current.answeredAt ? Math.round((Date.now() - current.answeredAt) / 1000) : 0;
-  const status = current.answeredAt ? "completed" : "missed";
-  await sendEvent(status, { durationSec });
-  setStatus(status === "completed" ? `Encerrada (${durationSec}s).` : "Perdida / não atendida.");
-  current = null;
-  $("answer").disabled = true;
-  $("hangup").disabled = true;
-  $("callOut").disabled = false;
-  $("callIn").disabled = false;
-}
-
-$("saveCfg").onclick = () => {
-  localStorage.setItem("crmUrl", $("crmUrl").value.trim());
-  localStorage.setItem("deviceToken", $("token").value.trim());
-  refreshDot();
-  setStatus("Conexão salva.");
-  log("Configuração salva.");
+// --- wiring ---
+$("saveCrm").onclick = saveCrm;
+$("saveSip").onclick = saveSip;
+$("connectBtn").onclick = toggleConnect;
+$("dial").onclick = () => {
+  const n = $("number").value.trim();
+  if (!n) { $("reg").textContent = "Digite um numero."; return; }
+  if (!connected) { $("reg").textContent = "Conecte primeiro."; return; }
+  window.sfp.dial(n);
 };
-$("saveSip").onclick = () => {
-  localStorage.setItem("sipDomain", $("sipDomain").value.trim());
-  localStorage.setItem("sipUser", $("sipUser").value.trim());
-  localStorage.setItem("sipPass", $("sipPass").value.trim());
-  setStatus("Conta SIP salva (só neste computador).");
-  log("Conta SIP salva localmente.");
-};
-$("callOut").onclick = () => startCall("outbound");
-$("callIn").onclick = () => startCall("inbound");
-$("answer").onclick = answer;
-$("hangup").onclick = hangup;
+$("answer").onclick = () => window.sfp.answer();
+$("rejectIn").onclick = () => window.sfp.hangup();
+$("hangup").onclick = () => window.sfp.hangup();
 
-loadCfg();
+window.sfp.onStatus(onStatus);
+window.sfp.onCall(onCall);
+window.sfp.onLog(log);
+
+init();

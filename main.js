@@ -1,16 +1,85 @@
-// Processo principal do Electron: só abre a janela. Toda a lógica do protótipo
-// (pareamento + envio de eventos ao CRM) está no renderer (index.html/renderer.js).
-// O motor SIP real (áudio/registro no FalePaco) entra depois, provavelmente como
-// um processo nativo ao lado (baresip/PJSUA) controlado por este main.
-const { app, BrowserWindow } = require("electron");
+// Processo principal do Electron.
+//  - Guarda as configuracoes LOCAIS (CRM + conta SIP) em userData.
+//  - Sobe/para o motor (baresip) via engine.js.
+//  - Repassa eventos da ligacao para a UI e para o CRM (/api/phone/events).
+const { app, BrowserWindow, ipcMain } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const { Engine } = require("./engine");
+
+const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
+const CONFIG_DIR = () => path.join(app.getPath("userData"), "engine-config");
+const ENGINE_EXE = path.join(__dirname, "engine", "baresip.exe");
+
+let win = null;
+let engine = null;
+
+function loadSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(SETTINGS_FILE(), "utf8"));
+  } catch {
+    return { crmUrl: "https://grandeimpacto.com.br", deviceToken: "", sipDomain: "", sipUser: "", sipPass: "" };
+  }
+}
+
+function saveSettings(s) {
+  fs.mkdirSync(path.dirname(SETTINGS_FILE()), { recursive: true });
+  fs.writeFileSync(SETTINGS_FILE(), JSON.stringify(s, null, 2));
+}
+
+function toRenderer(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+// Manda o evento da ligacao para o CRM (mesma rota que o prototipo usava).
+async function postCall(ev) {
+  const s = loadSettings();
+  if (!s.deviceToken || !s.crmUrl) return;
+  const url = s.crmUrl.replace(/\/+$/, "") + "/api/phone/events";
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-device-token": s.deviceToken },
+      body: JSON.stringify({
+        externalId: ev.externalId,
+        direction: ev.direction,
+        number: ev.number,
+        status: ev.status,
+        durationSec: ev.durationSec || undefined,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toRenderer("log", `CRM erro ${res.status}: ${data.error || "falha"}`);
+    } else if (ev.status === "ringing" || ev.status === "in_progress") {
+      toRenderer("log", `CRM: ${ev.status} -> lead ${data.leadName || "nao casado"}`);
+    }
+    return data;
+  } catch (e) {
+    toRenderer("log", "CRM sem conexao: " + e.message);
+  }
+}
+
+function ensureEngine() {
+  if (engine) return engine;
+  engine = new Engine({ enginePath: ENGINE_EXE, configDir: CONFIG_DIR() });
+  engine.on("log", (m) => toRenderer("log", m));
+  engine.on("status", (st) => toRenderer("engine:status", st));
+  engine.on("call", (ev) => {
+    toRenderer("engine:call", ev); // UI (banner/timer)
+    postCall(ev); // CRM (historico + screen-pop)
+  });
+  return engine;
+}
 
 function createWindow() {
-  const win = new BrowserWindow({
+  win = new BrowserWindow({
     width: 440,
-    height: 680,
+    height: 720,
     resizable: true,
     title: "ImpactOS Softphone",
     webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -18,12 +87,26 @@ function createWindow() {
   win.loadFile("index.html");
 }
 
-app.whenReady().then(createWindow);
-
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+// --- IPC ---
+ipcMain.handle("settings:get", () => loadSettings());
+ipcMain.handle("settings:save", (_e, s) => { saveSettings(s); return true; });
+ipcMain.handle("engine:ready", () => fs.existsSync(ENGINE_EXE));
+ipcMain.handle("engine:start", () => {
+  const s = loadSettings();
+  if (!s.sipDomain || !s.sipUser || !s.sipPass) {
+    return { ok: false, error: "Preencha dominio, usuario e senha SIP." };
+  }
+  ensureEngine().start({ domain: s.sipDomain, user: s.sipUser, pass: s.sipPass });
+  return { ok: true };
 });
+ipcMain.handle("engine:stop", () => { if (engine) engine.stop(); return true; });
+ipcMain.handle("call:dial", (_e, number) => { ensureEngine().dial(number); return true; });
+ipcMain.handle("call:hangup", () => { if (engine) engine.hangup(); return true; });
+ipcMain.handle("call:answer", () => { if (engine) engine.answer(); return true; });
 
+app.whenReady().then(createWindow);
+app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on("window-all-closed", () => {
+  if (engine) engine.stop();
   if (process.platform !== "darwin") app.quit();
 });
