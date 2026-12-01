@@ -74,46 +74,45 @@ jobs:
       - name: Collect binaries + DLLs
         run: |
           OUT="$PWD/engine-out"
-          mkdir -p "$OUT/modules"
+          mkdir -p "$OUT/modules" "$OUT/share"
 
-          # Diagnóstico: mostra TUDO que foi gerado, pra o log revelar onde o
-          # .exe e os módulos realmente ficaram (sem abortar).
+          # Diagnóstico (nao aborta: cada pipeline termina com || true porque o
+          # shell do MSYS2 roda com set -e + pipefail).
           echo "=== .exe gerados ==="
           find dist-baresip dist-re baresip/build re/build -name '*.exe' 2>/dev/null || true
-          echo "=== arvore dist-baresip (ate 3 niveis) ==="
-          find dist-baresip -maxdepth 3 2>/dev/null || true
-          echo "=== .dll em baresip/build ==="
-          find baresip/build -name '*.dll' 2>/dev/null | head -100 || true
+          echo "=== .dll de modulos (vazio se build estatico, tudo bem) ==="
+          { find dist-baresip baresip/build -name '*.dll' 2>/dev/null | grep -i module; } || true
+          echo "=== .dll de runtime no pacote (libre etc.) ==="
+          find dist-baresip/bin dist-re/bin -name '*.dll' 2>/dev/null || true
 
-          # Localiza o baresip.exe de forma robusta.
+          # Localiza o baresip.exe.
           EXE="$(find dist-baresip baresip/build -name 'baresip.exe' 2>/dev/null | head -1)"
-          if [ -z "$EXE" ]; then
-            echo "ERRO: baresip.exe nao encontrado (ver diagnostico acima)"
-            exit 1
-          fi
+          [ -n "$EXE" ] || { echo "ERRO: baresip.exe nao encontrado"; exit 1; }
           echo ">> baresip.exe: $EXE"
           cp "$EXE" "$OUT/"
 
-          # Módulos (.dll) do baresip — inclui ctrl_tcp (controle) e áudio.
-          find dist-baresip baresip/build -name '*.dll' 2>/dev/null \
-            | grep -iE 'module' \
-            | while read -r m; do cp "$m" "$OUT/modules/" 2>/dev/null || true; done
+          # Módulos .dll (so existem se o build for shared; estatico ficam no .exe).
+          { find dist-baresip baresip/build -name '*.dll' 2>/dev/null | grep -i module \
+            | while read -r m; do cp "$m" "$OUT/modules/" 2>/dev/null; done; } || true
 
-          # DLLs de runtime (UCRT64/MinGW/OpenSSL/Opus) das quais o .exe depende.
-          # No ambiente UCRT64 elas ficam em /ucrt64/bin, nao em /mingw*.
-          ntldd -R "$OUT/baresip.exe" 2>/dev/null \
-            | awk '{print $3}' \
+          # DLLs de runtime do proprio pacote (libre.dll etc., se for shared).
+          { find dist-baresip/bin dist-re/bin -name '*.dll' 2>/dev/null \
+            | while read -r d; do cp "$d" "$OUT/" 2>/dev/null; done; } || true
+
+          # Sons que o baresip usa (ringback, busy, etc.).
+          cp -r dist-baresip/share/baresip "$OUT/share/" 2>/dev/null || true
+
+          # DLLs de runtime do UCRT64/MinGW das quais o .exe depende.
+          { ntldd -R "$OUT/baresip.exe" 2>/dev/null | awk '{print $3}' \
             | while read -r p; do
-                [ -z "$p" ] && continue
+                [ -n "$p" ] || continue
                 up="$(cygpath -u "$p" 2>/dev/null || echo "$p")"
-                case "$up" in
-                  */ucrt64/*|*/mingw64/*|*/mingw32/*) [ -f "$up" ] && cp "$up" "$OUT/" 2>/dev/null || true ;;
-                esac
-              done
+                case "$up" in */ucrt64/*|*/mingw64/*|*/mingw32/*) [ -f "$up" ] && cp "$up" "$OUT/" 2>/dev/null ;; esac
+              done; } || true
 
           echo "=== Conteudo final ==="
-          ls -la "$OUT" "$OUT/modules" || true
-          # Precisa, no mínimo, do .exe para valer a pena subir o artifact.
+          ls -laR "$OUT" || true
+          # Precisa, no minimo, do .exe.
           [ -f "$OUT/baresip.exe" ]
 
       - name: Upload engine artifact
