@@ -73,21 +73,48 @@ jobs:
       # DLLs do sistema (MinGW/OpenSSL/Opus) numa pasta que roda sozinha.
       - name: Collect binaries + DLLs
         run: |
-          set -e
           OUT="$PWD/engine-out"
           mkdir -p "$OUT/modules"
-          # baresip.exe pode estar em dist-baresip/bin ou no build
-          cp "$(find dist-baresip baresip/build -name 'baresip.exe' | head -1)" "$OUT/"
-          # módulos (.dll) do baresip
-          find dist-baresip baresip/build -name '*.dll' -path '*module*' -exec cp {} "$OUT/modules/" \; || true
-          find baresip/build/modules -name '*.dll' -exec cp {} "$OUT/modules/" \; 2>/dev/null || true
-          # DLLs de sistema de que o baresip.exe depende (recursivo)
-          ntldd -R "$OUT/baresip.exe" \
-            | grep -i mingw \
+
+          # Diagnóstico: mostra TUDO que foi gerado, pra o log revelar onde o
+          # .exe e os módulos realmente ficaram (sem abortar).
+          echo "=== .exe gerados ==="
+          find dist-baresip dist-re baresip/build re/build -name '*.exe' 2>/dev/null || true
+          echo "=== arvore dist-baresip (ate 3 niveis) ==="
+          find dist-baresip -maxdepth 3 2>/dev/null || true
+          echo "=== .dll em baresip/build ==="
+          find baresip/build -name '*.dll' 2>/dev/null | head -100 || true
+
+          # Localiza o baresip.exe de forma robusta.
+          EXE="$(find dist-baresip baresip/build -name 'baresip.exe' 2>/dev/null | head -1)"
+          if [ -z "$EXE" ]; then
+            echo "ERRO: baresip.exe nao encontrado (ver diagnostico acima)"
+            exit 1
+          fi
+          echo ">> baresip.exe: $EXE"
+          cp "$EXE" "$OUT/"
+
+          # Módulos (.dll) do baresip — inclui ctrl_tcp (controle) e áudio.
+          find dist-baresip baresip/build -name '*.dll' 2>/dev/null \
+            | grep -iE 'module' \
+            | while read -r m; do cp "$m" "$OUT/modules/" 2>/dev/null || true; done
+
+          # DLLs de runtime (UCRT64/MinGW/OpenSSL/Opus) das quais o .exe depende.
+          # No ambiente UCRT64 elas ficam em /ucrt64/bin, nao em /mingw*.
+          ntldd -R "$OUT/baresip.exe" 2>/dev/null \
             | awk '{print $3}' \
-            | while read -r dll; do [ -f "$dll" ] && cp "$dll" "$OUT/"; done
-          echo "=== Conteúdo final ==="
-          ls -la "$OUT" "$OUT/modules"
+            | while read -r p; do
+                [ -z "$p" ] && continue
+                up="$(cygpath -u "$p" 2>/dev/null || echo "$p")"
+                case "$up" in
+                  */ucrt64/*|*/mingw64/*|*/mingw32/*) [ -f "$up" ] && cp "$up" "$OUT/" 2>/dev/null || true ;;
+                esac
+              done
+
+          echo "=== Conteudo final ==="
+          ls -la "$OUT" "$OUT/modules" || true
+          # Precisa, no mínimo, do .exe para valer a pena subir o artifact.
+          [ -f "$OUT/baresip.exe" ]
 
       - name: Upload engine artifact
         uses: actions/upload-artifact@v4
