@@ -3,12 +3,31 @@
 
 const $ = (id) => document.getElementById(id);
 
+// Mostra qualquer erro de JS na tela (senao fica escondido no devtools).
+function flash(msg) {
+  try { $("reg").textContent = msg; } catch {}
+  try { log(msg); } catch {}
+}
+window.addEventListener("error", (e) => flash("erro: " + (e.message || e.error)));
+window.addEventListener("unhandledrejection", (e) =>
+  flash("erro: " + (e.reason?.message || e.reason))
+);
+
 let connected = false; // motor ligado (botao Conectar)
 let call = null; // { direction, number, startedAt, timer }
 
 function log(msg) {
   const el = $("log");
+  if (!el) return;
   el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent;
+}
+
+// Confirma visualmente no botao que algo foi salvo/feito.
+function ok(btn, label = "Salvo ✓") {
+  const old = btn.textContent;
+  btn.textContent = label;
+  btn.disabled = true;
+  setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 1400);
 }
 
 function fmtTime(ms) {
@@ -31,6 +50,10 @@ function clearCall() {
 }
 
 async function init() {
+  if (!window.sfp) {
+    flash("Falha: preload nao carregou (window.sfp indefinido).");
+    return;
+  }
   const s = await window.sfp.getSettings();
   $("crmUrl").value = s.crmUrl || "https://grandeimpacto.com.br";
   $("token").value = s.deviceToken || "";
@@ -43,6 +66,7 @@ async function init() {
   const ready = await window.sfp.engineReady();
   show("noEngine", !ready);
   $("connectBtn").disabled = !ready;
+  $("reg").textContent = "pronto";
 }
 
 async function saveCrm() {
@@ -51,6 +75,7 @@ async function saveCrm() {
   s.deviceToken = $("token").value.trim();
   await window.sfp.saveSettings(s);
   log("Conexao com o CRM salva.");
+  ok($("saveCrm"));
 }
 
 async function saveSip() {
@@ -60,12 +85,13 @@ async function saveSip() {
   s.sipPass = $("sipPass").value.trim();
   await window.sfp.saveSettings(s);
   log("Conta SIP salva (so neste computador).");
+  ok($("saveSip"));
 }
 
 async function toggleConnect() {
   if (!connected) {
     const r = await window.sfp.startEngine();
-    if (!r.ok) { $("reg").textContent = r.error; return; }
+    if (!r.ok) { flash(r.error); return; }
     connected = true;
     $("connectBtn").textContent = "Desconectar";
   } else {
@@ -133,16 +159,18 @@ $("saveSip").onclick = saveSip;
 $("connectBtn").onclick = toggleConnect;
 $("dial").onclick = () => {
   const n = $("number").value.trim();
-  if (!n) { $("reg").textContent = "Digite um numero."; return; }
-  if (!connected) { $("reg").textContent = "Conecte primeiro."; return; }
+  if (!n) { flash("Digite um numero."); return; }
+  if (!connected) { flash("Conecte primeiro."); return; }
   window.sfp.dial(n);
 };
 $("answer").onclick = () => window.sfp.answer();
 $("rejectIn").onclick = () => window.sfp.hangup();
 $("hangup").onclick = () => window.sfp.hangup();
 
-window.sfp.onStatus(onStatus);
-window.sfp.onCall(onCall);
-window.sfp.onLog(log);
+if (window.sfp) {
+  window.sfp.onStatus(onStatus);
+  window.sfp.onCall(onCall);
+  window.sfp.onLog(log);
+}
 
 init();
