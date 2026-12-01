@@ -163,8 +163,8 @@ class Engine extends EventEmitter {
     this.emit("status", { registered: false, text: "Subindo o motor..." });
     // -4: so IPv4 (operadoras BR sao IPv4; com IPv6/VPN na maquina o motor
     //     podia mandar a ligacao pela rede errada e dar 408).
-    // -c: log sem codigos de cor.  -s: trace SIP no "Registro tecnico".
-    this.proc = spawn(this.enginePath, ["-4", "-c", "-s", "-f", this.configDir], {
+    // -c: log sem codigos de cor. (Para diagnostico, -s liga o trace SIP.)
+    this.proc = spawn(this.enginePath, ["-4", "-c", "-f", this.configDir], {
       cwd: engineRoot,
       windowsHide: true,
     });
