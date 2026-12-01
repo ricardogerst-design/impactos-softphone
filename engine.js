@@ -98,7 +98,7 @@ function buildAccounts({ domain, user, pass }) {
   return `#
 # Conta SIP - LOCAL, so nesta maquina. Nao vai para o repositorio nem o servidor.
 #
-<sip:${user}@${domain};transport=udp>;auth_user=${user};auth_pass=${pass};regint=300;audio_codecs=pcma,pcmu,opus/48000/2;mwi=no;pubint=0
+<sip:${user}@${domain};transport=udp>;auth_user=${user};auth_pass=${pass};regint=300;audio_codecs=pcma,pcmu;mwi=no;pubint=0
 `;
 }
 
