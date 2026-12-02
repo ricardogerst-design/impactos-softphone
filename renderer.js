@@ -122,7 +122,6 @@ async function init() {
   $("sipUser").value = s.sipUser || "";
   $("sipPass").value = s.sipPass || "";
   $("selRing").value = s.ringtone || "default";
-  $("selProfile").value = s.audioProfile === "lowlatency" ? "lowlatency" : "stable";
   applyDnd(!!s.dnd);
   $("aotSwitch").classList.toggle("on", !!s.alwaysOnTop);
   $("autoSwitch").classList.toggle("on", !!s.autoLaunch);
@@ -177,7 +176,6 @@ async function saveAudioPref(key, val) {
 $("selMic").onchange = (e) => saveAudioPref("audioIn", e.target.value);
 $("selSpk").onchange = (e) => saveAudioPref("audioOut", e.target.value);
 $("selRing").onchange = (e) => saveAudioPref("ringtone", e.target.value);
-$("selProfile").onchange = (e) => saveAudioPref("audioProfile", e.target.value);
 
 async function toggleConnect(forceOn) {
   const wantOn = forceOn === true ? true : !connected;
