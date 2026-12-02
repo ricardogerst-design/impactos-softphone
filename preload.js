@@ -23,5 +23,6 @@ contextBridge.exposeInMainWorld("sfp", {
   onLead: (cb) => ipcRenderer.on("engine:lead", (_e, d) => cb(d)),
   onDevices: (cb) => ipcRenderer.on("engine:devices", (_e, d) => cb(d)),
   onRecents: (cb) => ipcRenderer.on("recents:changed", () => cb()),
+  onRecordingSaved: (cb) => ipcRenderer.on("recording:saved", (_e, d) => cb(d)),
   onLog: (cb) => ipcRenderer.on("log", (_e, m) => cb(m)),
 });

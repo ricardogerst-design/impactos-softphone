@@ -6,6 +6,7 @@ const { app, BrowserWindow, ipcMain, shell, screen } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { Engine } = require("./engine");
+const { mergeAll } = require("./recording");
 
 const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
 const RECENTS_FILE = () => path.join(app.getPath("userData"), "recents.json");
@@ -92,6 +93,25 @@ async function postCall(ev) {
   }
 }
 
+// Junta as partes da gravacao (sua voz + cliente) num .wav so. Nao mexe se ainda
+// houver ligacao em andamento (os arquivos dela podem estar abertos).
+function mergeRecordings(leadName) {
+  if (engine && engine.calls && engine.calls.size > 0) return;
+  try {
+    const res = mergeAll(RECORDINGS_DIR(), { leadName });
+    for (const r of res) {
+      if (r.file) {
+        toRenderer("log", "Gravacao salva: " + path.basename(r.file));
+        toRenderer("recording:saved", { file: path.basename(r.file), seconds: r.seconds });
+      } else if (r.error) {
+        toRenderer("log", "Falha ao juntar gravacao: " + r.error);
+      }
+    }
+  } catch (e) {
+    toRenderer("log", "Falha ao juntar gravacao: " + e.message);
+  }
+}
+
 function ensureEngine() {
   if (engine) return engine;
   engine = new Engine({ enginePath: ENGINE_EXE, configDir: CONFIG_DIR() });
@@ -125,6 +145,11 @@ function ensureEngine() {
       });
       leadByExt.delete(ev.externalId);
       toRenderer("recents:changed");
+      // Gravacao: o motor fecha os .wav logo apos a ligacao cair; espera um
+      // pouco e junta as duas vozes num arquivo so.
+      if (s.record && ev.status === "completed") {
+        setTimeout(() => mergeRecordings(lead.leadName), 2500);
+      }
     }
   });
   return engine;
@@ -209,6 +234,8 @@ ipcMain.handle("recordings:open", () => {
 app.whenReady().then(() => {
   try { app.setLoginItemSettings({ openAtLogin: !!loadSettings().autoLaunch }); } catch {}
   createWindow();
+  // Junta gravacoes que ficaram pendentes (app fechado no meio, versao antiga).
+  setTimeout(() => mergeRecordings(null), 3000);
 });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on("window-all-closed", () => {

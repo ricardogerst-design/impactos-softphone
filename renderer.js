@@ -373,6 +373,7 @@ if (window.sfp) {
   window.sfp.onLead(onLead);
   window.sfp.onDevices(onDevices);
   window.sfp.onRecents(renderRecents);
+  if (window.sfp.onRecordingSaved) window.sfp.onRecordingSaved(() => toast("Gravacao salva"));
   window.sfp.onLog(log);
 }
 
