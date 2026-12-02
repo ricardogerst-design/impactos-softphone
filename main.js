@@ -5,7 +5,73 @@
 const { app, BrowserWindow, ipcMain, shell, screen, powerMonitor } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 const { Engine, localIpToward } = require("./engine");
+
+// ---------------------------------------------------------------------------
+// "Ligar pelo CRM": o CRM abre impactos://dial?n=&lead=&ext=&ts=&name=&sig=
+// A assinatura (HMAC com o sha256 do token do dispositivo) prova que o link
+// veio do CRM deste vendedor; vale 2 minutos. Link sem assinatura valida e
+// ignorado: um site qualquer nao consegue fazer o softphone discar.
+// ---------------------------------------------------------------------------
+const PROTOCOL = "impactos";
+if (process.defaultApp && process.argv.length >= 2) {
+  // Rodando com `electron .` (dev): registra apontando para este projeto.
+  app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
+} else {
+  app.setAsDefaultProtocolClient(PROTOCOL);
+}
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit(); // ja tem um aberto: ele recebe o link pelo "second-instance"
+}
+
+// Numero vindo do CRM (E.164 sem +) -> discagem nacional: tira o 55.
+function nationalNumber(n) {
+  let d = String(n || "").replace(/\D/g, "");
+  if (/^55\d{10,11}$/.test(d)) d = d.slice(2);
+  return d;
+}
+
+function parseDialLink(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== PROTOCOL + ":") return null;
+    const p = u.searchParams;
+    const n = p.get("n") || "", lead = p.get("lead") || "", ext = p.get("ext") || "";
+    const ts = Number(p.get("ts") || 0), sig = p.get("sig") || "";
+    const s = loadSettings();
+    if (!s.deviceToken) return { error: "Cole o token do CRM em Configuracoes > CRM para ligar pelo CRM." };
+    const key = crypto.createHash("sha256").update(s.deviceToken.trim()).digest("hex");
+    const want = crypto.createHmac("sha256", key).update(`${n}|${lead}|${ext}|${ts}`).digest("hex");
+    const ok = sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+    if (!ok) return { error: "Link de ligacao invalido (o token do CRM neste app esta certo?)." };
+    if (Math.abs(Date.now() - ts) > 2 * 60 * 1000) return { error: "Link de ligacao expirou. Clique em ligar de novo no CRM." };
+    return { number: nationalNumber(n), leadId: lead || null, externalId: ext || null, leadName: p.get("name") || null };
+  } catch {
+    return null;
+  }
+}
+
+let rendererReady = false;
+let pendingLinks = [];
+function handleDeepLink(url) {
+  const req = parseDialLink(url);
+  if (!req) return;
+  fileLog(`[app] link do CRM: ${req.error ? "recusado (" + req.error + ")" : "discar " + req.number}`);
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+  if (rendererReady) toRenderer("crm:dial", req);
+  else pendingLinks.push(req);
+}
+app.on("second-instance", (_e, argv) => {
+  const url = argv.find((a) => a.startsWith(PROTOCOL + "://"));
+  if (url) handleDeepLink(url);
+  else if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+});
 const { mergeAll } = require("./recording");
 
 const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
@@ -92,6 +158,7 @@ async function postCall(ev) {
         number: ev.number,
         status: ev.status,
         durationSec: ev.durationSec || undefined,
+        leadId: ev.leadId || undefined, // ligacao disparada pelo CRM
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -198,6 +265,7 @@ function createWindow() {
     },
   });
   win.loadFile("index.html");
+  win.webContents.on("did-start-loading", () => { rendererReady = false; });
 
   // Posiciona no canto superior direito pra nao cobrir o CRM no navegador.
   try {
@@ -257,10 +325,17 @@ setInterval(async () => {
 
 ipcMain.handle("engine:start", () => startEngine("usuario"));
 ipcMain.handle("engine:stop", async () => { engineWanted = false; if (engine) await engine.stop(); return true; });
-ipcMain.handle("call:dial", (_e, number) => {
-  const r = ensureEngine().dial(number);
-  fileLog(`[app] discar ${number}: ${r}`);
+ipcMain.handle("call:dial", (_e, number, meta) => {
+  const r = ensureEngine().dial(number, meta || null);
+  fileLog(`[app] discar ${number}${meta && meta.leadId ? " (lead do CRM)" : ""}: ${r}`);
   return r;
+});
+// A UI terminou de carregar e ligou o motor: entrega os links que chegaram antes.
+ipcMain.handle("crm:ready", () => {
+  rendererReady = true;
+  const list = pendingLinks;
+  pendingLinks = [];
+  return list;
 });
 ipcMain.handle("call:hangup", () => { if (engine) engine.hangup(); return true; });
 ipcMain.handle("call:answer", () => { if (engine) engine.answer(); return true; });
@@ -299,8 +374,12 @@ ipcMain.handle("logs:open", () => {
 });
 
 app.whenReady().then(() => {
+  if (!gotLock) return; // segunda instancia: so repassou o link e esta saindo
   try { app.setLoginItemSettings({ openAtLogin: !!loadSettings().autoLaunch }); } catch {}
   createWindow();
+  // Aberto por um link do CRM (app estava fechado): o link vem no argv.
+  const firstUrl = process.argv.find((a) => a.startsWith(PROTOCOL + "://"));
+  if (firstUrl) handleDeepLink(firstUrl);
   powerMonitor.on("resume", () => setTimeout(() => restartEngine("PC voltou da suspensao"), 2500));
   powerMonitor.on("unlock-screen", () => {
     if (engine && engineWanted && !engine.registered) restartEngine("tela desbloqueada sem registro");

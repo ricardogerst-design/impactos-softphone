@@ -160,12 +160,18 @@ async function init() {
   $("connectBtn").disabled = !ready;
 
   if (ready && s.sipDomain && s.sipUser && s.sipPass) {
-    toggleConnect(true);
+    await toggleConnect(true);
   } else {
     if (!s.sipDomain) setView("settings");
     $("pillTxt").textContent = "desconectado";
   }
   renderRecents();
+  // Links do CRM que chegaram enquanto o app abria (a ligacao entra na fila do
+  // motor e sai assim que ficar online).
+  if (window.sfp.crmReady) {
+    const list = await window.sfp.crmReady();
+    for (const req of list || []) handleCrmDial(req);
+  }
 }
 
 function ok(btn, label = "Salvo ✓") {
@@ -352,15 +358,20 @@ function onLead(d) {
 }
 
 // ---------- Discar / atender ----------
-async function doDial(n) {
+// meta (ligacao vinda do CRM): { leadId, externalId, leadName }
+async function doDial(n, meta = null) {
   const num = cleanNumber(n);
   if (!num) { flash("Digite um numero."); return; }
   if (!connected) { toast("Conecte primeiro (Configuracoes)"); setView("settings"); return; }
+  setView("dial");
   $("number").value = num;
   // Mostra "Chamando" na hora: o clique sempre tem resposta visivel.
+  if (meta) { leadId = meta.leadId || null; leadName = meta.leadName || null; }
   $("acState").textContent = "Chamando";
-  $("acName").textContent = num; $("acNum").textContent = "";
-  $("acAv").textContent = initials(null, num); $("acTimer").textContent = "--:--";
+  $("acName").textContent = (meta && meta.leadName) || num;
+  $("acNum").textContent = meta && meta.leadName ? num : "";
+  $("acAv").textContent = initials(meta && meta.leadName, num); $("acTimer").textContent = "--:--";
+  show("acOpenLead", !!(meta && meta.leadId));
   show("ovIncoming", false); show("ovActive", true);
   clearTimeout(dialGuard);
   // Se em 30 s o motor nao der nenhum sinal da ligacao, fecha e avisa.
@@ -370,7 +381,7 @@ async function doDial(n) {
       toast("A ligacao nao saiu. Verifique a internet e tente de novo.");
     }
   }, 30000);
-  const r = await window.sfp.dial(num);
+  const r = await window.sfp.dial(num, meta ? { leadId: meta.leadId, externalId: meta.externalId } : null);
   if (r === "queued") {
     $("acState").textContent = "Conectando...";
     toast("Conectando a linha, a ligacao sai em instantes.");
@@ -431,6 +442,16 @@ if (window.sfp) {
   if (window.sfp.onRecordingSaved) window.sfp.onRecordingSaved(() => toast("Gravacao salva"));
   window.sfp.onLog(log);
   if (window.sfp.onDialError) window.sfp.onDialError((d) => { closeOverlays(); toast(d.message || "Nao foi possivel ligar."); });
+  if (window.sfp.onCrmDial) window.sfp.onCrmDial(handleCrmDial);
+}
+
+// Ligacao pedida pelo CRM (botao "Ligar pelo softphone").
+function handleCrmDial(req) {
+  if (!req) return;
+  if (req.error) { toast(req.error); return; }
+  const inCall = !$("ovActive").classList.contains("hidden") && call;
+  if (inCall) { toast("Termine a ligacao atual antes de ligar para outro lead."); return; }
+  doDial(req.number, req);
 }
 
 init();

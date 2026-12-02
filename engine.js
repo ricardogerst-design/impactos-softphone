@@ -212,7 +212,8 @@ class Engine extends EventEmitter {
     this.running = false;
     this.registered = false;
     this.ctrlReady = false;
-    this.pendingDial = null; // { number, at } discagem feita antes de ficar online
+    this.pendingDial = null; // { number, at, meta } discagem feita antes de ficar online
+    this.dialMeta = []; // { leadId, externalId, at } da proxima ligacao de saida
     this.netInfo = { proxyIp: null, proxyPort: 5060, localIp: null };
     this._reconnectTimer = null;
     this._healthTimer = null;
@@ -491,11 +492,20 @@ class Engine extends EventEmitter {
     let call = this.calls.get(id);
     if (!call) {
       call = { direction, number: peer, establishedAt: null, ringingSent: false, terminal: false };
+      // Ligacao de saida disparada pelo CRM: herda o lead e o id combinados
+      // (o CRM liga a ligacao ao lead certo e o desfecho cai nela mesma).
+      if (direction === "outbound" && this.dialMeta.length) {
+        const meta = this.dialMeta.shift();
+        if (Date.now() - meta.at < 30000) {
+          call.leadId = meta.leadId || null;
+          call.externalId = meta.externalId || null;
+        }
+      }
       this.calls.set(id, call);
     }
     if (peer && !call.number) call.number = peer;
 
-    const externalId = "baresip_" + id;
+    const externalId = call.externalId || "baresip_" + id;
 
     switch (type) {
       case "CALL_INCOMING":
@@ -545,6 +555,7 @@ class Engine extends EventEmitter {
       durationSec: extra.durationSec || 0,
       reason: extra.reason || "",
       friendly: extra.friendly || "",
+      leadId: call.leadId || null,
     });
   }
 
@@ -567,19 +578,27 @@ class Engine extends EventEmitter {
     this.pendingDial = null;
     if (Date.now() - p.at > 20000) { this.log("discagem pendente descartada (demorou demais)"); return; }
     this.log("online: discando o numero que estava na fila");
-    this._send("dial", p.number, "dial");
+    this._sendDial(p.number, p.meta);
+  }
+
+  _sendDial(n, meta) {
+    this.dialMeta = meta && (meta.leadId || meta.externalId)
+      ? [{ leadId: meta.leadId || null, externalId: meta.externalId || null, at: Date.now() }]
+      : [];
+    this._send("dial", n, "dial");
   }
 
   // Disca na hora se estiver online; senao guarda e disca assim que registrar.
+  // meta (opcional, ligacao vinda do CRM): { leadId, externalId }.
   // Retorna "sent" | "queued".
-  dial(number) {
+  dial(number, meta = null) {
     const n = String(number || "").trim();
     if (!n) return "invalid";
     if (this.registered && this.ctrlReady) {
-      this._send("dial", n, "dial");
+      this._sendDial(n, meta);
       return "sent";
     }
-    this.pendingDial = { number: n, at: Date.now() };
+    this.pendingDial = { number: n, at: Date.now(), meta };
     this.log("ainda conectando: a ligacao sai assim que ficar online");
     return "queued";
   }
