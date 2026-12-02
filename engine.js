@@ -28,7 +28,10 @@ const CRM = {
   FAILED: "failed",
 };
 
-function buildConfig({ audioPath, audioIn, audioOut, ringtone, record, recordPath }) {
+function buildConfig({ audioPath, audioIn, audioOut, ringtone, record, recordPath, audioProfile }) {
+  // Perfil de audio: "lowlatency" = buffers minimos (menos atraso, mas estala
+  // com qualquer oscilacao da rede); padrao = estavel (folga + anti-jitter fixo).
+  const low = audioProfile === "lowlatency";
   // audioPath aponta para os .wav (ring/busy) que vem junto do motor.
   const ap = audioPath ? audioPath.replace(/\\/g, "/") : "";
   const outDev = audioOut || "default";
@@ -58,12 +61,12 @@ ausrc_format		s16
 auplay_format		s16
 auenc_format		s16
 audec_format		s16
-audio_buffer		20-60
+audio_buffer		${low ? "20-60" : "40-160"}
 audio_telev_pt		101
 
 rtp_tos			184
-audio_jitter_buffer_type	adaptive
-audio_jitter_buffer_ms	40-120
+audio_jitter_buffer_type	${low ? "adaptive" : "fixed"}
+audio_jitter_buffer_ms	${low ? "40-120" : "60-160"}
 audio_jitter_buffer_size	50
 rtp_stats		no
 
@@ -149,6 +152,7 @@ class Engine extends EventEmitter {
         audioIn: opts.audioIn,
         audioOut: opts.audioOut,
         ringtone: opts.ringtone,
+        audioProfile: opts.audioProfile,
         record: opts.record,
         recordPath: opts.recordPath,
       })

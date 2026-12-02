@@ -195,6 +195,7 @@ ipcMain.handle("engine:start", () => {
   ensureEngine().start({
     domain: s.sipDomain, user: s.sipUser, pass: s.sipPass,
     audioIn: s.audioIn, audioOut: s.audioOut, ringtone: s.ringtone,
+    audioProfile: s.audioProfile,
     record: !!s.record, recordPath: recDir,
   });
   return { ok: true };
