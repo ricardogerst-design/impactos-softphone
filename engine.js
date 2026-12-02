@@ -90,17 +90,19 @@ ctrl_tcp_listen		${CTRL_HOST}:${CTRL_PORT}
 
 opus_bitrate		28000
 ring_aufile		${ringtone === "none" ? "none" : "ring.wav"}
+# Sem o "placar" de bitrate impresso varias vezes por segundo durante a ligacao.
+statmode_default	off
 `;
 }
 
 function buildAccounts({ domain, user, pass }) {
-  // So G.711 (pcma/pcmu): com Opus na oferta a ligacao nao completou no FalePaco
-  // (testado 02/12). O chiado na voz recebida vem da recodificacao G.711.
-  // Proximo passo: descobrir o codec que o app do FalePaco usa.
+  // So G.711: com Opus na oferta a ligacao nao completa no FalePaco (02/12).
+  // PCMU primeiro: com PCMA o servidor entregava a voz com ruido granulado
+  // (provavel conversao mu-law -> A-law no caminho). Teste em 02/12.
   return `#
 # Conta SIP - LOCAL, so nesta maquina. Nao vai para o repositorio nem o servidor.
 #
-<sip:${user}@${domain};transport=udp>;auth_user=${user};auth_pass=${pass};regint=300;audio_codecs=pcma,pcmu;mwi=no;pubint=0
+<sip:${user}@${domain};transport=udp>;auth_user=${user};auth_pass=${pass};regint=300;audio_codecs=pcmu,pcma;mwi=no;pubint=0
 `;
 }
 
@@ -269,10 +271,6 @@ class Engine extends EventEmitter {
       if (/Expires\s+\d+\s*s/i.test(data) && /\bOK\b/.test(data)) {
         this.emit("status", { registered: true, text: "Registrado." });
       }
-      // Resposta do callstat: registra o codec negociado (diagnostico de audio).
-      for (const line of data.split(/\r?\n/)) {
-        if (/\b(encode|decode):/i.test(line)) this.log("audio " + line.trim());
-      }
       return;
     }
     const type = msg.type || msg.event;
@@ -319,13 +317,10 @@ class Engine extends EventEmitter {
       }
       case "CALL_ANSWERED":
       case "CALL_ESTABLISHED": {
-        if (!call.establishedAt) call.establishedAt = Date.now();
+        // O motor manda ANSWERED e ESTABLISHED; avisa o CRM uma vez so.
+        if (call.establishedAt) return;
+        call.establishedAt = Date.now();
         this._emitCall(externalId, call, CRM.IN_PROGRESS);
-        // Registra qual codec ficou negociado (aparece no Registro tecnico).
-        if (!call.statSent) {
-          call.statSent = true;
-          setTimeout(() => this._send("callstat"), 1500);
-        }
         return;
       }
       case "CALL_CLOSED": {
