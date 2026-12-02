@@ -34,7 +34,9 @@ function fileLog(line) {
       } catch {}
       logStream = fs.createWriteStream(f, { flags: "a" });
     }
-    const ts = new Date().toISOString().replace("T", " ").slice(0, 23);
+    const d = new Date(); // hora local (o usuario fala "as 11h40")
+    const p = (n, w = 2) => String(n).padStart(w, "0");
+    const ts = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
     logStream.write(`${ts} ${line}\n`);
   } catch {}
 }
