@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("sfp", {
   getSettings: () => ipcRenderer.invoke("settings:get"),
   saveSettings: (s) => ipcRenderer.invoke("settings:save", s),
+  setGain: (g) => ipcRenderer.invoke("audio:gain", g),
   engineReady: () => ipcRenderer.invoke("engine:ready"),
   startEngine: () => ipcRenderer.invoke("engine:start"),
   stopEngine: () => ipcRenderer.invoke("engine:stop"),

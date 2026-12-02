@@ -98,13 +98,35 @@ function writeWav16(file, samples, rate) {
   fs.renameSync(tmp, file);
 }
 
+// Nivela o volume de uma voz: leva o "pico tipico" da fala (percentil 99,5,
+// que ignora estalos isolados) para ~70% da escala, com no maximo 6x de ganho.
+// O que passar de 90% e arredondado (nao estoura). Silencio nao e amplificado.
+function level(samples) {
+  if (!samples.length) return samples;
+  const step = Math.max(1, Math.floor(samples.length / 200000));
+  const abs = [];
+  for (let i = 0; i < samples.length; i += step) abs.push(Math.abs(samples[i]));
+  abs.sort((x, y) => x - y);
+  const ref = abs[Math.floor(abs.length * 0.995)] || 0;
+  if (ref < 0.004) return samples; // so ruido/silencio
+  const g = Math.min(6, 0.7 / ref);
+  if (g <= 1.05) return samples; // ja esta alto
+  const out = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i] * g;
+    const a = Math.abs(v);
+    out[i] = a <= 0.9 ? v : Math.sign(v) * (0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1));
+  }
+  return out;
+}
+
 // Mistura as duas vozes, alinhadas pelo final.
 function mixPair(encFile, decFile, outFile) {
   const a = readWav(encFile);
   const c = readWav(decFile);
   const rate = Math.max(a.rate, c.rate);
-  const sa = resample(a.samples, a.rate, rate);
-  const sc = resample(c.samples, c.rate, rate);
+  const sa = level(resample(a.samples, a.rate, rate));
+  const sc = level(resample(c.samples, c.rate, rate));
   const len = Math.max(sa.length, sc.length);
   const offA = len - sa.length;
   const offC = len - sc.length;
@@ -174,4 +196,4 @@ function mergeAll(dir, { leadName = null, minIdleMs = 1500 } = {}) {
   return done;
 }
 
-module.exports = { mergeAll, mixPair, readWav, resample, writeWav16 };
+module.exports = { mergeAll, mixPair, readWav, resample, writeWav16, level };

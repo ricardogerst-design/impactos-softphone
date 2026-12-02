@@ -339,6 +339,7 @@ async function startEngine(why) {
       domain: s.sipDomain, user: s.sipUser, pass: s.sipPass,
       audioIn: s.audioIn, audioOut: s.audioOut, ringtone: s.ringtone,
       record: !!s.record, recordPath: recDir,
+      micGain: s.micGain, playGain: s.playGain,
     });
   } finally {
     starting = false;
@@ -381,6 +382,15 @@ ipcMain.handle("crm:ready", () => {
   const list = pendingLinks;
   pendingLinks = [];
   return list;
+});
+// Volume do microfone / da chamada: salva e aplica na hora (ate no meio da ligacao).
+ipcMain.handle("audio:gain", (_e, g) => {
+  const s = loadSettings();
+  if (g && g.micGain !== undefined) s.micGain = Number(g.micGain);
+  if (g && g.playGain !== undefined) s.playGain = Number(g.playGain);
+  saveSettings(s);
+  if (engine && engine.running) engine.setGain(g || {});
+  return true;
 });
 ipcMain.handle("call:hangup", () => { if (engine) engine.hangup(); return true; });
 ipcMain.handle("call:answer", () => { if (engine) engine.answer(); return true; });

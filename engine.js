@@ -104,7 +104,13 @@ const CRM = {
   FAILED: "failed",
 };
 
-function buildConfig({ audioPath, audioIn, audioOut, ringtone, record, recordPath, localIp }) {
+// Ganho: 1 = normal, ate 4x no app (o motor aceita ate 8x e nunca deixa estourar).
+function gainVal(g) {
+  const n = Number(g);
+  return Number.isFinite(n) && n > 0 ? Math.min(4, Math.max(0.5, n)).toFixed(2) : "1.00";
+}
+
+function buildConfig({ audioPath, audioIn, audioOut, ringtone, record, recordPath, localIp, micGain, playGain }) {
   // audioPath aponta para os .wav (ring/busy) que vem junto do motor.
   const ap = audioPath ? audioPath.replace(/\\/g, "/") : "";
   const outDev = audioOut || "default";
@@ -156,6 +162,11 @@ module			opus.dll
 module			auconv.dll
 module			auresamp.dll
 module			wasapi.dll
+# Volume extra do microfone e do som recebido (antes do gravador: a sua voz
+# sai gravada como o cliente ouviu).
+module			augain.dll
+augain			${gainVal(micGain)}
+augain_play		${gainVal(playGain)}
 ${rec}module			uuid.dll
 module			stun.dll
 module			turn.dll
@@ -278,6 +289,8 @@ class Engine extends EventEmitter {
         record: opts.record,
         recordPath: opts.recordPath,
         localIp: netInfo.localIp,
+        micGain: opts.micGain,
+        playGain: opts.playGain,
       })
     );
     fs.writeFileSync(
@@ -603,6 +616,12 @@ class Engine extends EventEmitter {
     return "queued";
   }
   hangup() { this.pendingDial = null; this._send("hangup"); }
+  // Muda o volume na hora (vale ate na ligacao em curso). Sem motor ligado, so
+  // vale na proxima vez que ele subir (vai pelo config).
+  setGain({ micGain, playGain } = {}) {
+    if (micGain !== undefined) this._send("augain", gainVal(micGain), "augain", true);
+    if (playGain !== undefined) this._send("augain_play", gainVal(playGain), "augain_play", true);
+  }
   answer() { this._send("accept"); }
 }
 

@@ -68,6 +68,10 @@ jobs:
           sed -i '/timestamp_print, tm, enc/,/return err;/{/return err;/r patches/sndfile-win-filename.inc
           }' baresip/modules/sndfile/sndfile.c
           grep -q "ImpactOS: o Windows" baresip/modules/sndfile/sndfile.c || { echo "patch do sndfile NAO aplicou"; exit 1; }
+          # Patch: augain com ganho tambem no som recebido (o original so
+          # amplifica o microfone). Volume do mic e da chamada no app.
+          cp patches/augain.c baresip/modules/augain/augain.c
+          grep -q "augain_play" baresip/modules/augain/augain.c || { echo "patch do augain NAO aplicou"; exit 1; }
           cmake -S baresip -B baresip/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PWD/dist-re" \

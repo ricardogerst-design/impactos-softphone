@@ -150,6 +150,8 @@ async function init() {
   $("sipUser").value = s.sipUser || "";
   $("sipPass").value = s.sipPass || "";
   $("selRing").value = s.ringtone || "default";
+  showGain("playGain", s.playGain);
+  showGain("micGain", s.micGain);
   applyDnd(!!s.dnd);
   $("aotSwitch").classList.toggle("on", !!s.alwaysOnTop);
   $("autoSwitch").classList.toggle("on", !!s.autoLaunch);
@@ -214,6 +216,21 @@ async function saveAudioPref(key, val) {
 $("selMic").onchange = (e) => saveAudioPref("audioIn", e.target.value);
 $("selSpk").onchange = (e) => saveAudioPref("audioOut", e.target.value);
 $("selRing").onchange = (e) => saveAudioPref("ringtone", e.target.value);
+
+// Volume da chamada / do microfone: aplica na hora, sem reconectar.
+function showGain(id, v) {
+  const n = Number(v) > 0 ? Number(v) : 1;
+  $(id).value = String(n);
+  $(id + "V").textContent = Math.round(n * 100) + "%";
+}
+const gainTimers = {};
+for (const id of ["playGain", "micGain"]) {
+  $(id).addEventListener("input", (e) => {
+    showGain(id, e.target.value);
+    clearTimeout(gainTimers[id]);
+    gainTimers[id] = setTimeout(() => window.sfp.setGain({ [id]: Number(e.target.value) }), 150);
+  });
+}
 
 async function toggleConnect(forceOn) {
   const wantOn = forceOn === true ? true : !connected;
