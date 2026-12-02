@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld("sfp", {
   setAlwaysOnTop: (on) => ipcRenderer.invoke("win:alwaysOnTop", on),
   setAutoLaunch: (on) => ipcRenderer.invoke("app:autoLaunch", on),
   openRecordings: () => ipcRenderer.invoke("recordings:open"),
+  openLogs: () => ipcRenderer.invoke("logs:open"),
 
   onStatus: (cb) => ipcRenderer.on("engine:status", (_e, st) => cb(st)),
   onCall: (cb) => ipcRenderer.on("engine:call", (_e, ev) => cb(ev)),
@@ -25,4 +26,5 @@ contextBridge.exposeInMainWorld("sfp", {
   onRecents: (cb) => ipcRenderer.on("recents:changed", () => cb()),
   onRecordingSaved: (cb) => ipcRenderer.on("recording:saved", (_e, d) => cb(d)),
   onLog: (cb) => ipcRenderer.on("log", (_e, m) => cb(m)),
+  onDialError: (cb) => ipcRenderer.on("engine:dialError", (_e, d) => cb(d)),
 });

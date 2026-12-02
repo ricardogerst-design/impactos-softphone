@@ -2,10 +2,10 @@
 //  - Guarda as configuracoes LOCAIS (CRM + conta SIP) em userData.
 //  - Sobe/para o motor (baresip) via engine.js.
 //  - Repassa eventos da ligacao para a UI e para o CRM (/api/phone/events).
-const { app, BrowserWindow, ipcMain, shell, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, screen, powerMonitor } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
-const { Engine } = require("./engine");
+const { Engine, localIpToward } = require("./engine");
 const { mergeAll } = require("./recording");
 
 const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
@@ -14,9 +14,30 @@ const CONFIG_DIR = () => path.join(app.getPath("userData"), "engine-config");
 const RECORDINGS_DIR = () => path.join(app.getPath("userData"), "recordings");
 const ENGINE_EXE = path.join(__dirname, "engine", "baresip.exe");
 
+const LOG_DIR = () => path.join(app.getPath("userData"), "logs");
+
 let win = null;
 let engine = null;
+let engineWanted = false; // usuario mandou conectar (para religar sozinho)
 const leadByExt = new Map(); // externalId -> { leadId, leadName } (enriquecido pelo CRM)
+
+// Log tecnico em arquivo (inclui o trace SIP) para diagnosticar ligacao que nao
+// sai. Fica so na maquina; gira em 5 MB (mantem 1 arquivo antigo).
+let logStream = null;
+function fileLog(line) {
+  try {
+    if (!logStream) {
+      fs.mkdirSync(LOG_DIR(), { recursive: true });
+      const f = path.join(LOG_DIR(), "softphone.log");
+      try {
+        if (fs.statSync(f).size > 5 * 1024 * 1024) fs.renameSync(f, path.join(LOG_DIR(), "softphone.old.log"));
+      } catch {}
+      logStream = fs.createWriteStream(f, { flags: "a" });
+    }
+    const ts = new Date().toISOString().replace("T", " ").slice(0, 23);
+    logStream.write(`${ts} ${line}\n`);
+  } catch {}
+}
 
 function loadSettings() {
   try {
@@ -116,9 +137,12 @@ function ensureEngine() {
   if (engine) return engine;
   engine = new Engine({ enginePath: ENGINE_EXE, configDir: CONFIG_DIR() });
   engine.on("log", (m) => toRenderer("log", m));
-  engine.on("status", (st) => toRenderer("engine:status", st));
+  engine.on("raw", (l) => { if (l.trim()) fileLog(l); });
+  engine.on("status", (st) => { fileLog(`[app] status: ${st.registered ? "online" : st.text}`); toRenderer("engine:status", st); });
   engine.on("devices", (d) => toRenderer("engine:devices", d));
+  engine.on("dialError", (e) => { fileLog(`[app] ${e.message}`); toRenderer("engine:dialError", e); });
   engine.on("call", async (ev) => {
+    fileLog(`[app] call ${ev.direction} ${ev.number} ${ev.status}${ev.reason ? " (" + ev.reason + ")" : ""}`);
     const s = loadSettings();
     // Nao perturbe: recusa ligacao recebida automaticamente.
     if (ev.status === "ringing" && ev.direction === "inbound" && s.dnd) {
@@ -185,22 +209,57 @@ function createWindow() {
 ipcMain.handle("settings:get", () => loadSettings());
 ipcMain.handle("settings:save", (_e, s) => { saveSettings(s); return true; });
 ipcMain.handle("engine:ready", () => fs.existsSync(ENGINE_EXE));
-ipcMain.handle("engine:start", () => {
+async function startEngine(why) {
   const s = loadSettings();
   if (!s.sipDomain || !s.sipUser || !s.sipPass) {
     return { ok: false, error: "Preencha dominio, usuario e senha SIP." };
   }
   const recDir = RECORDINGS_DIR();
   if (s.record) { try { fs.mkdirSync(recDir, { recursive: true }); } catch {} }
-  ensureEngine().start({
-    domain: s.sipDomain, user: s.sipUser, pass: s.sipPass,
-    audioIn: s.audioIn, audioOut: s.audioOut, ringtone: s.ringtone,
-    record: !!s.record, recordPath: recDir,
-  });
+  engineWanted = true;
+  starting = true;
+  fileLog(`[app] iniciando motor (${why})`);
+  try {
+    await ensureEngine().start({
+      domain: s.sipDomain, user: s.sipUser, pass: s.sipPass,
+      audioIn: s.audioIn, audioOut: s.audioOut, ringtone: s.ringtone,
+      record: !!s.record, recordPath: recDir,
+    });
+  } finally {
+    starting = false;
+  }
   return { ok: true };
+}
+let starting = false;
+
+// Religa o motor quando a rede muda (Wi-Fi trocou, cabo, VPN) ou o PC volta da
+// suspensao: o registro/NAT antigos ficam invalidos e o "online" mentiria.
+let restarting = false;
+async function restartEngine(why) {
+  if (!engineWanted || restarting) return;
+  if (engine && engine.calls.size > 0) return; // nunca derruba ligacao em curso
+  restarting = true;
+  try {
+    toRenderer("log", `Reconectando (${why})...`);
+    await startEngine(why);
+  } finally {
+    restarting = false;
+  }
+}
+setInterval(async () => {
+  if (!engineWanted || !engine || !engine.netInfo.proxyIp || restarting || starting) return;
+  const ip = await localIpToward(engine.netInfo.proxyIp, engine.netInfo.proxyPort);
+  if (ip && ip !== engine.netInfo.localIp) restartEngine(`rede mudou: ${engine.netInfo.localIp || "?"} -> ${ip}`);
+  else if (!engine.running) restartEngine("motor parou");
+}, 10000);
+
+ipcMain.handle("engine:start", () => startEngine("usuario"));
+ipcMain.handle("engine:stop", async () => { engineWanted = false; if (engine) await engine.stop(); return true; });
+ipcMain.handle("call:dial", (_e, number) => {
+  const r = ensureEngine().dial(number);
+  fileLog(`[app] discar ${number}: ${r}`);
+  return r;
 });
-ipcMain.handle("engine:stop", () => { if (engine) engine.stop(); return true; });
-ipcMain.handle("call:dial", (_e, number) => { ensureEngine().dial(number); return true; });
 ipcMain.handle("call:hangup", () => { if (engine) engine.hangup(); return true; });
 ipcMain.handle("call:answer", () => { if (engine) engine.answer(); return true; });
 ipcMain.handle("lead:open", (_e, leadId) => {
@@ -231,14 +290,26 @@ ipcMain.handle("recordings:open", () => {
   return true;
 });
 
+ipcMain.handle("logs:open", () => {
+  try { fs.mkdirSync(LOG_DIR(), { recursive: true }); } catch {}
+  shell.openPath(LOG_DIR());
+  return true;
+});
+
 app.whenReady().then(() => {
   try { app.setLoginItemSettings({ openAtLogin: !!loadSettings().autoLaunch }); } catch {}
   createWindow();
+  powerMonitor.on("resume", () => setTimeout(() => restartEngine("PC voltou da suspensao"), 2500));
+  powerMonitor.on("unlock-screen", () => {
+    if (engine && engineWanted && !engine.registered) restartEngine("tela desbloqueada sem registro");
+  });
   // Junta gravacoes que ficaram pendentes (app fechado no meio, versao antiga).
   setTimeout(() => mergeRecordings(null), 3000);
 });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-app.on("window-all-closed", () => {
-  if (engine) engine.stop();
+app.on("window-all-closed", async () => {
+  engineWanted = false;
+  // Desregistra no servidor antes de sair (ate 1,5 s).
+  if (engine) await engine.stop();
   if (process.platform !== "darwin") app.quit();
 });

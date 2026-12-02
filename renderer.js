@@ -99,12 +99,40 @@ $("back").onclick = () => { $("number").value = $("number").value.slice(0, -1); 
 
 // Teclado fisico: digita o numero (so na tela do discador, sem ligacao aberta).
 const DIALABLE = /^[0-9*#+]$/;
-document.addEventListener("keydown", (e) => {
+
+// Limpa numero colado/digitado: "+55 (11) 94213-7717" -> "11942137717".
+// Tira o 55 do Brasil quando vem junto (12-13 digitos), igual discagem nacional.
+function cleanNumber(raw) {
+  const s = String(raw || "").trim();
+  if (/^[*#]/.test(s)) return s.replace(/[^0-9*#]/g, ""); // codigos de servico
+  let d = s.replace(/\D/g, "");
+  if (/^55\d{10,11}$/.test(d)) d = d.slice(2);
+  return d;
+}
+
+function dialScreenActive() {
   const dialVisible = !$("view-dial").classList.contains("hidden");
   const inCall = !$("ovIncoming").classList.contains("hidden") || !$("ovActive").classList.contains("hidden");
-  if (!dialVisible || inCall) return;
   const ae = document.activeElement;
-  if (ae && ae.tagName === "INPUT" && ae.id !== "number") return; // nao atrapalha campos de config
+  const otherInput = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT") && ae.id !== "number";
+  return dialVisible && !inCall && !otherInput;
+}
+
+// Ctrl+V na tela do discador: cola o numero ja limpo e liga na hora se for um
+// telefone completo (fixo/celular com DDD).
+document.addEventListener("paste", (e) => {
+  if (!dialScreenActive()) return;
+  const text = (e.clipboardData || window.clipboardData)?.getData("text") || "";
+  const n = cleanNumber(text);
+  e.preventDefault();
+  if (!n) { toast("Nada de numero no que foi colado."); return; }
+  $("number").value = n;
+  if (/^\d{10,11}$/.test(n) || /^0\d{10,14}$/.test(n)) doDial(n);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!dialScreenActive()) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // deixa Ctrl+V/C/A funcionarem
   const num = $("number");
   if (e.key === "Enter") { e.preventDefault(); doDial(num.value); return; }
   if (e.key === "Backspace") { e.preventDefault(); num.value = num.value.slice(0, -1); return; }
@@ -235,6 +263,7 @@ $("recSwitch").onclick = async () => {
   else toast(on ? "Gravacao ligada" : "Gravacao desligada");
 };
 $("openRec").onclick = () => window.sfp.openRecordings();
+$("openLogs").onclick = () => window.sfp.openLogs();
 
 // ---------- Status ----------
 function setPill(kind, text) {
@@ -250,7 +279,7 @@ function onStatus(st) {
   // Fora do ar: mostra erro se houver, senao "conectando..." (nada de provedor).
   const t = String(st.text || "");
   const isError = /falha|nao encontrado|erro/i.test(t);
-  setPill("wait", isError ? t : "conectando...");
+  setPill("wait", isError ? t : /reconect/i.test(t) ? "reconectando..." : "conectando...");
 }
 
 // ---------- Dispositivos de audio ----------
@@ -306,7 +335,11 @@ function onCall(ev) {
     }
     return;
   }
-  if (["completed", "missed", "rejected", "failed"].includes(ev.status)) closeOverlays();
+  if (["completed", "missed", "rejected", "failed"].includes(ev.status)) {
+    closeOverlays();
+    // Ligacao que nem chegou a ser atendida: diz o motivo em vez de sumir calada.
+    if (ev.friendly) toast(ev.friendly);
+  }
 }
 function onLead(d) {
   leadId = d.leadId || null;
@@ -319,16 +352,38 @@ function onLead(d) {
 }
 
 // ---------- Discar / atender ----------
-function doDial(n) {
-  const num = String(n || "").trim();
+async function doDial(n) {
+  const num = cleanNumber(n);
   if (!num) { flash("Digite um numero."); return; }
   if (!connected) { toast("Conecte primeiro (Configuracoes)"); setView("settings"); return; }
-  window.sfp.dial(num);
+  $("number").value = num;
+  // Mostra "Chamando" na hora: o clique sempre tem resposta visivel.
+  $("acState").textContent = "Chamando";
+  $("acName").textContent = num; $("acNum").textContent = "";
+  $("acAv").textContent = initials(null, num); $("acTimer").textContent = "--:--";
+  show("ovIncoming", false); show("ovActive", true);
+  clearTimeout(dialGuard);
+  // Se em 30 s o motor nao der nenhum sinal da ligacao, fecha e avisa.
+  dialGuard = setTimeout(() => {
+    if (!call && !$("ovActive").classList.contains("hidden")) {
+      closeOverlays();
+      toast("A ligacao nao saiu. Verifique a internet e tente de novo.");
+    }
+  }, 30000);
+  const r = await window.sfp.dial(num);
+  if (r === "queued") {
+    $("acState").textContent = "Conectando...";
+    toast("Conectando a linha, a ligacao sai em instantes.");
+  }
 }
 $("dial").onclick = () => doDial($("number").value);
 $("answer").onclick = () => window.sfp.answer();
 $("rejectIn").onclick = () => window.sfp.hangup();
-$("hangup").onclick = () => window.sfp.hangup();
+$("hangup").onclick = () => {
+  window.sfp.hangup();
+  if (!call) { clearTimeout(dialGuard); closeOverlays(); } // ainda nao tinha chamado
+};
+let dialGuard = null;
 $("inOpenLead").onclick = () => leadId && window.sfp.openLead(leadId);
 $("acOpenLead").onclick = () => leadId && window.sfp.openLead(leadId);
 
@@ -375,6 +430,7 @@ if (window.sfp) {
   window.sfp.onRecents(renderRecents);
   if (window.sfp.onRecordingSaved) window.sfp.onRecordingSaved(() => toast("Gravacao salva"));
   window.sfp.onLog(log);
+  if (window.sfp.onDialError) window.sfp.onDialError((d) => { closeOverlays(); toast(d.message || "Nao foi possivel ligar."); });
 }
 
 init();
