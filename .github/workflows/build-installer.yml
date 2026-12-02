@@ -1,0 +1,61 @@
+# Gera o instalador do softphone para Windows (ImpactOS-Softphone-Setup-X.Y.Z.exe).
+#
+# Junta o app (Electron) com o motor (baresip) do ULTIMO build bem-sucedido do
+# workflow build-engine-windows. O cliente final so baixa e roda o .exe:
+# instala sem pedir administrador, cria atalho e abre.
+#
+# Dispara: manualmente (Actions -> build-installer -> Run workflow) ou ao criar
+# uma tag vX.Y.Z (git tag v0.3.0 && git push --tags).
+
+name: build-installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installer-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      # Motor: o artifact do ultimo build-engine-windows que deu certo.
+      - name: Baixar o motor (baresip)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-engine-windows \
+            --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          [ -n "$RUN_ID" ] || { echo "Nenhum build do motor com sucesso"; exit 1; }
+          echo "Motor do run $RUN_ID"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n baresip-windows -D engine
+          ls -la engine
+          [ -f engine/baresip.exe ] || { echo "engine/baresip.exe nao veio"; exit 1; }
+
+      - name: Gerar instalador
+        shell: bash
+        run: npx --yes electron-builder@25.1.8 --win --x64 --publish never
+
+      - name: Upload do instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImpactOS-Softphone-Setup
+          path: dist/*.exe
+          if-no-files-found: error

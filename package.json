@@ -1,8 +1,10 @@
 {
   "name": "impactos-softphone",
-  "version": "0.2.0",
+  "productName": "ImpactOS Softphone",
+  "version": "0.3.0",
   "private": true,
   "description": "Softphone do ImpactOS: app de ligacoes (Electron + baresip) integrado ao CRM.",
+  "author": "Grande Impacto",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -13,5 +15,54 @@
   },
   "allowScripts": {
     "electron@33.4.11": true
+  },
+  "build": {
+    "appId": "br.com.grandeimpacto.softphone",
+    "productName": "ImpactOS Softphone",
+    "copyright": "Grande Impacto",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "engine.js",
+      "preload.js",
+      "renderer.js",
+      "index.html",
+      "recording.js",
+      "transcriber.js",
+      "calljobs.js",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "engine",
+        "to": "engine"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ImpactOS Softphone",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "artifactName": "ImpactOS-Softphone-Setup-${version}.exe"
+    }
   }
 }

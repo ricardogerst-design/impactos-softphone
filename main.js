@@ -16,6 +16,12 @@ const { CallJobs } = require("./calljobs");
 // veio do CRM deste vendedor; vale 2 minutos. Link sem assinatura valida e
 // ignorado: um site qualquer nao consegue fazer o softphone discar.
 // ---------------------------------------------------------------------------
+// A pasta de dados fica sempre a mesma (%APPDATA%\impactos-softphone), em dev e
+// instalado: senao o app instalado ("ImpactOS Softphone") abriria sem a conta
+// SIP, o token do CRM e as gravacoes ja salvas.
+app.setPath("userData", path.join(app.getPath("appData"), "impactos-softphone"));
+app.setAppUserModelId("br.com.grandeimpacto.softphone");
+
 const PROTOCOL = "impactos";
 if (process.defaultApp && process.argv.length >= 2) {
   // Rodando com `electron .` (dev): registra apontando para este projeto.
@@ -80,7 +86,11 @@ const SETTINGS_FILE = () => path.join(app.getPath("userData"), "settings.json");
 const RECENTS_FILE = () => path.join(app.getPath("userData"), "recents.json");
 const CONFIG_DIR = () => path.join(app.getPath("userData"), "engine-config");
 const RECORDINGS_DIR = () => path.join(app.getPath("userData"), "recordings");
-const ENGINE_EXE = path.join(__dirname, "engine", "baresip.exe");
+// Instalado: o motor vai fora do pacote do app (resources/engine), porque um
+// .exe nao roda de dentro do app.asar. Em dev fica em ./engine.
+const ENGINE_EXE = app.isPackaged
+  ? path.join(process.resourcesPath, "engine", "baresip.exe")
+  : path.join(__dirname, "engine", "baresip.exe");
 
 const LOG_DIR = () => path.join(app.getPath("userData"), "logs");
 
@@ -302,6 +312,8 @@ function createWindow() {
     minHeight: 620,
     resizable: true,
     title: "ImpactOS Softphone",
+    icon: path.join(__dirname, "build", "icon.ico"),
+    autoHideMenuBar: true,
     alwaysOnTop: !!s.alwaysOnTop,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

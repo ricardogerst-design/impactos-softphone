@@ -45,7 +45,16 @@ Compilado na nuvem pelo GitHub Actions
 `baresip-windows` (baresip.exe + DLLs + sons). Build estático, com os módulos
 `ctrl_tcp` (controle), `wasapi` (áudio), `g711`/`opus` (codecs) embutidos.
 
-## Empacotar instalador (próximo passo)
+## Instalador (Windows)
 
-Falta um workflow de empacotamento (electron-builder) que junta o app + o motor
-num instalador `.exe` por plataforma — aí o cliente só instala e digita o login SIP.
+O GitHub Actions gera o instalador (`.github/workflows/build-installer.yml`):
+junta o app com o motor do ultimo build do `build-engine-windows` e produz
+`ImpactOS-Softphone-Setup-X.Y.Z.exe` (artifact `ImpactOS-Softphone-Setup`).
+
+- Rodar: aba **Actions -> build-installer -> Run workflow**, ou criar uma tag
+  (`git tag v0.3.0 && git push --tags`).
+- Instala por usuario (sem pedir administrador), cria atalho na area de trabalho
+  e no menu Iniciar e abre o app no fim.
+- Os dados (conta SIP, token, gravacoes) ficam em `%APPDATA%\impactos-softphone`,
+  os mesmos do modo dev: instalar nao perde nada, e desinstalar nao apaga.
+- Versao: `version` no package.json.
