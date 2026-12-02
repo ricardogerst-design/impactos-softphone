@@ -159,10 +159,14 @@ function mergeAll(dir, { leadName = null, minIdleMs = 1500 } = {}) {
 
     try {
       const r = mixPair(enc, dec, out);
+      const mtime = Math.max(fs.statSync(enc).mtimeMs, fs.statSync(dec).mtimeMs);
       fs.mkdirSync(partsDir, { recursive: true });
-      fs.renameSync(enc, path.join(partsDir, path.basename(enc)));
-      fs.renameSync(dec, path.join(partsDir, path.basename(dec)));
-      done.push({ file: out, seconds: r.seconds });
+      const encPart = path.join(partsDir, path.basename(enc));
+      const decPart = path.join(partsDir, path.basename(dec));
+      fs.renameSync(enc, encPart);
+      fs.renameSync(dec, decPart);
+      // enc = voz do vendedor, dec = voz do cliente (a transcricao usa separadas).
+      done.push({ file: out, seconds: r.seconds, enc: encPart, dec: decPart, mtime });
     } catch (e) {
       done.push({ error: e.message, base });
     }
@@ -170,4 +174,4 @@ function mergeAll(dir, { leadName = null, minIdleMs = 1500 } = {}) {
   return done;
 }
 
-module.exports = { mergeAll, mixPair, readWav };
+module.exports = { mergeAll, mixPair, readWav, resample, writeWav16 };

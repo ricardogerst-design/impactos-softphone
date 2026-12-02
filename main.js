@@ -7,6 +7,8 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { Engine, localIpToward } = require("./engine");
+const { Transcriber } = require("./transcriber");
+const { CallJobs } = require("./calljobs");
 
 // ---------------------------------------------------------------------------
 // "Ligar pelo CRM": o CRM abre impactos://dial?n=&lead=&ext=&ts=&name=&sig=
@@ -183,12 +185,32 @@ async function postCall(ev) {
   }
 }
 
+// Pos-ligacao (gravacao -> CRM, transcricao local, analise SPIN no CRM).
+let transcriber = null;
+let jobs = null;
+function ensureJobs() {
+  if (jobs) return jobs;
+  transcriber = new Transcriber(path.join(app.getPath("userData"), "whisper"), (m) => {
+    fileLog("[stt] " + m);
+    toRenderer("log", m);
+  });
+  jobs = new CallJobs({
+    file: path.join(app.getPath("userData"), "calljobs.json"),
+    getSettings: loadSettings,
+    transcriber,
+    log: (m) => { fileLog("[jobs] " + m); toRenderer("log", m); },
+  });
+  return jobs;
+}
+
 // Junta as partes da gravacao (sua voz + cliente) num .wav so. Nao mexe se ainda
-// houver ligacao em andamento (os arquivos dela podem estar abertos).
-function mergeRecordings(leadName) {
+// houver ligacao em andamento (os arquivos dela podem estar abertos). Se a
+// ligacao e conhecida (externalId), agenda o envio ao CRM e a transcricao.
+function mergeRecordings(leadName, externalId = null) {
   if (engine && engine.calls && engine.calls.size > 0) return;
   try {
     const res = mergeAll(RECORDINGS_DIR(), { leadName });
+    const ok = res.filter((r) => r.file);
     for (const r of res) {
       if (r.file) {
         toRenderer("log", "Gravacao salva: " + path.basename(r.file));
@@ -197,8 +219,31 @@ function mergeRecordings(leadName) {
         toRenderer("log", "Falha ao juntar gravacao: " + r.error);
       }
     }
+    // A gravacao desta ligacao e a mais recente que acabou de ser juntada.
+    if (externalId && ok.length) {
+      const newest = ok.reduce((a, b) => (b.mtime > a.mtime ? b : a));
+      ensureJobs().add({ externalId, merged: newest.file, enc: newest.enc, dec: newest.dec });
+    }
   } catch (e) {
     toRenderer("log", "Falha ao juntar gravacao: " + e.message);
+  }
+}
+
+// Desfecho marcado no app ("Como foi?") -> mesma regra da Prospeccao no CRM.
+async function postOutcome(externalId, outcome, note) {
+  const s = loadSettings();
+  if (!s.deviceToken || !s.crmUrl) return { ok: false, error: "CRM nao configurado." };
+  try {
+    const res = await fetch(s.crmUrl.replace(/\/+$/, "") + "/api/phone/outcome", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-device-token": s.deviceToken },
+      body: JSON.stringify({ externalId, outcome, note: note || undefined }),
+    });
+    const d = await res.json().catch(() => ({}));
+    fileLog(`[app] desfecho ${outcome}: ${res.status}`);
+    return res.ok ? { ok: true } : { ok: false, error: d.error || `erro ${res.status}` };
+  } catch (e) {
+    return { ok: false, error: "Sem conexao com o CRM." };
   }
 }
 
@@ -241,7 +286,7 @@ function ensureEngine() {
       // Gravacao: o motor fecha os .wav logo apos a ligacao cair; espera um
       // pouco e junta as duas vozes num arquivo so.
       if (s.record && ev.status === "completed") {
-        setTimeout(() => mergeRecordings(lead.leadName), 2500);
+        setTimeout(() => mergeRecordings(lead.leadName, ev.externalId), 2500);
       }
     }
   });
@@ -367,6 +412,28 @@ ipcMain.handle("recordings:open", () => {
   return true;
 });
 
+ipcMain.handle("call:outcome", (_e, externalId, outcome, note) => postOutcome(externalId, outcome, note));
+ipcMain.handle("transcriber:status", () => {
+  const s = loadSettings();
+  const kind = s.transcribeModel === "small" ? "small" : "turbo";
+  ensureJobs();
+  return { installed: transcriber.isInstalled(kind), kind, pending: jobs.pending() };
+});
+// Baixa o transcritor ao ligar a opcao (progresso vai para a tela).
+ipcMain.handle("transcriber:install", async () => {
+  const s = loadSettings();
+  const kind = s.transcribeModel === "small" ? "small" : "turbo";
+  ensureJobs();
+  try {
+    await transcriber.install(kind, (name, pct) => toRenderer("transcriber:progress", { name, pct }));
+    jobs.run();
+    return { ok: true };
+  } catch (e) {
+    fileLog("[stt] instalacao falhou: " + e.message);
+    return { ok: false, error: e.message };
+  }
+});
+
 ipcMain.handle("logs:open", () => {
   try { fs.mkdirSync(LOG_DIR(), { recursive: true }); } catch {}
   shell.openPath(LOG_DIR());
@@ -384,8 +451,9 @@ app.whenReady().then(() => {
   powerMonitor.on("unlock-screen", () => {
     if (engine && engineWanted && !engine.registered) restartEngine("tela desbloqueada sem registro");
   });
-  // Junta gravacoes que ficaram pendentes (app fechado no meio, versao antiga).
-  setTimeout(() => mergeRecordings(null), 3000);
+  // Junta gravacoes que ficaram pendentes (app fechado no meio, versao antiga)
+  // e retoma envios/transcricoes que nao terminaram.
+  setTimeout(() => { mergeRecordings(null); ensureJobs().run(); }, 3000);
 });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on("window-all-closed", async () => {

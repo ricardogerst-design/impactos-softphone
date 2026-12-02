@@ -157,6 +157,13 @@
       .round.green { background: var(--green); } .round.green:hover { background: var(--green-600); }
       .round.red { background: var(--red); } .round.red:hover { filter: brightness(0.92); }
       .roundlabel { text-align: center; font-size: 12px; color: #c7bfe6; margin-top: 8px; }
+      .ocgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; max-width: 380px; margin-top: 26px; }
+      .ocbtn { padding: 13px 10px; border-radius: 12px; font-weight: 600; font-size: 14px; color: #fff; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.18); cursor: pointer; }
+      .ocbtn:hover { background: rgba(255,255,255,0.18); }
+      .ocbtn.g { border-color: #3fb37f; } .ocbtn.a { border-color: #e0a63a; } .ocbtn.b { border-color: #5b8def; }
+      .ocbtn.r { border-color: #e0605a; } .ocbtn.n { grid-column: span 2; }
+      .ocnote { width: 100%; max-width: 380px; margin-top: 12px; border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 13px; background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.18); resize: none; }
+      .ocnote::placeholder { color: #a99fcf; }
       .overlay .link { margin-top: 30px; color: #cdbffb; font-weight: 600; font-size: 14px; border-bottom: 1px dashed #6b5ca8; padding-bottom: 2px; }
     </style>
   </head>
@@ -310,6 +317,17 @@
                   <div class="switch" id="recSwitch"></div>
                 </div>
                 <div class="srow">
+                  <div class="tx"><div class="n">Transcrever e analisar no CRM</div><div class="s" id="txHint">Depois de cada ligacao, o texto da conversa e feito aqui no computador e a IA do CRM avalia pelo metodo SPIN. Baixa o transcritor uma vez (cerca de 580 MB).</div></div>
+                  <div class="switch" id="txSwitch"></div>
+                </div>
+                <div class="srow">
+                  <div class="tx"><div class="n">Qualidade da transcricao</div><div class="s">Precisa entende melhor o audio de telefone. Rapida pesa menos no computador.</div></div>
+                  <select class="f" id="selTxModel" style="max-width:150px">
+                    <option value="turbo">Precisa</option>
+                    <option value="small">Rapida</option>
+                  </select>
+                </div>
+                <div class="srow">
                   <div class="tx"><div class="n">Pasta das gravacoes</div><div class="s">Onde os audios ficam salvos.</div></div>
                   <button class="btn btn-ghost" id="openRec">Abrir pasta</button>
                 </div>
@@ -347,6 +365,22 @@
         <div><button class="round red" id="hangup"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.3 21 3 13.7 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1l-2.3 2.2z" transform="rotate(135 12 12)"/></svg></button><div class="roundlabel">Desligar</div></div>
       </div>
       <button class="link hidden" id="acOpenLead">Abrir lead no CRM</button>
+    </div>
+
+    <!-- Depois da ligacao: como foi? (vai para o CRM, igual a Prospeccao) -->
+    <div class="overlay hidden" id="ovOutcome">
+      <div class="state">Como foi a ligacao?</div>
+      <div class="who" id="ocName" style="margin-top:14px">Ligacao</div>
+      <div class="num" id="ocInfo"></div>
+      <div class="ocgrid">
+        <button class="ocbtn g" data-oc="falou">Falei com o lead</button>
+        <button class="ocbtn a" data-oc="nao_atendeu">Nao atendeu</button>
+        <button class="ocbtn b" data-oc="reagendar">Retornar depois</button>
+        <button class="ocbtn r" data-oc="sem_interesse">Sem interesse</button>
+        <button class="ocbtn n" data-oc="numero_errado">Numero errado</button>
+      </div>
+      <textarea id="ocNote" class="ocnote" rows="2" placeholder="Anotacao rapida (opcional): vai para o historico do lead"></textarea>
+      <button class="link" id="ocSkip">Pular</button>
     </div>
 
     <div class="toast hidden" id="toast"></div>

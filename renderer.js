@@ -154,6 +154,9 @@ async function init() {
   $("aotSwitch").classList.toggle("on", !!s.alwaysOnTop);
   $("autoSwitch").classList.toggle("on", !!s.autoLaunch);
   $("recSwitch").classList.toggle("on", !!s.record);
+  $("txSwitch").classList.toggle("on", !!s.transcribe);
+  $("selTxModel").value = s.transcribeModel === "small" ? "small" : "turbo";
+  crmOn = !!(s.deviceToken && s.crmUrl);
 
   const ready = await window.sfp.engineReady();
   show("noEngine", !ready);
@@ -185,6 +188,7 @@ $("saveCrm").onclick = async () => {
   s.crmUrl = $("crmUrl").value.trim();
   s.deviceToken = $("token").value.trim();
   await window.sfp.saveSettings(s);
+  crmOn = !!(s.deviceToken && s.crmUrl);
   ok($("saveCrm"));
 };
 $("saveSip").onclick = async () => {
@@ -269,6 +273,74 @@ $("recSwitch").onclick = async () => {
   else toast(on ? "Gravacao ligada" : "Gravacao desligada");
 };
 $("openRec").onclick = () => window.sfp.openRecordings();
+
+// ---------- Transcricao + analise SPIN no CRM ----------
+const TX_HINT = $("txHint").textContent;
+async function installTranscriber() {
+  $("txHint").textContent = "Preparando o transcritor...";
+  const r = await window.sfp.installTranscriber();
+  $("txHint").textContent = TX_HINT;
+  if (r.ok) toast("Transcritor pronto. As proximas ligacoes serao analisadas no CRM.");
+  else toast("Nao consegui baixar o transcritor: " + (r.error || "erro"));
+  return r.ok;
+}
+if (window.sfp.onTranscriberProgress) {
+  window.sfp.onTranscriberProgress((d) => {
+    const nome = /ggml-(large|small)/.test(d.name) ? "modelo de transcricao" : /silero/.test(d.name) ? "detector de fala" : "programa";
+    $("txHint").textContent = `Baixando ${nome}: ${d.pct}%`;
+  });
+}
+$("txSwitch").onclick = async () => {
+  const on = !$("txSwitch").classList.contains("on");
+  const s = await window.sfp.getSettings();
+  if (on && !(s.deviceToken && s.crmUrl)) {
+    toast("Cole o token do CRM em Configuracoes > CRM antes.");
+    return;
+  }
+  $("txSwitch").classList.toggle("on", on);
+  s.transcribe = on;
+  // Transcrever precisa da gravacao.
+  const needRec = on && !s.record;
+  if (needRec) { s.record = true; $("recSwitch").classList.add("on"); }
+  await window.sfp.saveSettings(s);
+  if (needRec && connected) await reconnect();
+  if (!on) { toast("Transcricao desligada"); return; }
+  const st = await window.sfp.transcriberStatus();
+  if (!st.installed) await installTranscriber();
+  else toast("Transcricao ligada");
+};
+$("selTxModel").onchange = async (e) => {
+  const s = await window.sfp.getSettings();
+  s.transcribeModel = e.target.value;
+  await window.sfp.saveSettings(s);
+  if (s.transcribe) {
+    const st = await window.sfp.transcriberStatus();
+    if (!st.installed) await installTranscriber();
+  }
+};
+
+// ---------- Desfecho da ligacao (vai para o CRM) ----------
+let crmOn = false;
+let outcomeExt = null;
+function showOutcome(ev) {
+  outcomeExt = ev.externalId;
+  $("ocName").textContent = leadName || ev.number || "Ligacao";
+  $("ocInfo").textContent = ev.durationSec ? `Duracao ${fmtDur(ev.durationSec * 1000)}` : "Sem conversa";
+  $("ocNote").value = "";
+  show("ovOutcome", true);
+}
+function hideOutcome() { outcomeExt = null; show("ovOutcome", false); }
+document.querySelectorAll("#ovOutcome .ocbtn").forEach((b) => {
+  b.onclick = async () => {
+    const ext = outcomeExt;
+    if (!ext) return hideOutcome();
+    const note = $("ocNote").value.trim();
+    hideOutcome();
+    const r = await window.sfp.sendOutcome(ext, b.dataset.oc, note);
+    toast(r.ok ? "Registrado no CRM" : "Nao registrou no CRM: " + (r.error || "erro"));
+  };
+});
+$("ocSkip").onclick = hideOutcome;
 $("openLogs").onclick = () => window.sfp.openLogs();
 
 // ---------- Status ----------
@@ -312,6 +384,7 @@ function closeOverlays() {
 }
 function onCall(ev) {
   if (ev.status === "ringing") {
+    hideOutcome(); // nova ligacao: o painel da anterior sai
     call = { direction: ev.direction, number: ev.number, startedAt: null, timer: null };
     if (ev.direction === "inbound") {
       $("inName").textContent = leadName || "Recebendo";
@@ -342,9 +415,16 @@ function onCall(ev) {
     return;
   }
   if (["completed", "missed", "rejected", "failed"].includes(ev.status)) {
+    const nameForOutcome = leadName;
     closeOverlays();
     // Ligacao que nem chegou a ser atendida: diz o motivo em vez de sumir calada.
     if (ev.friendly) toast(ev.friendly);
+    // Ligacao de saida: pergunta como foi (resultado vai para o CRM).
+    if (crmOn && ev.direction === "outbound" && ev.externalId) {
+      leadName = nameForOutcome;
+      showOutcome(ev);
+      leadName = null;
+    }
   }
 }
 function onLead(d) {
