@@ -217,20 +217,43 @@ $("selMic").onchange = (e) => saveAudioPref("audioIn", e.target.value);
 $("selSpk").onchange = (e) => saveAudioPref("audioOut", e.target.value);
 $("selRing").onchange = (e) => saveAudioPref("ringtone", e.target.value);
 
-// Volume da chamada / do microfone: aplica na hora, sem reconectar.
-function showGain(id, v) {
-  const n = Number(v) > 0 ? Number(v) : 1;
-  $(id).value = String(n);
-  $(id + "V").textContent = Math.round(n * 100) + "%";
+// Volume da chamada / do microfone: barrinhas no Teclado e na tela da ligacao
+// (as duas ficam sincronizadas). Aplica na hora, sem reconectar.
+const VOLS = [
+  { k: "playGain", title: "Volume da chamada (voz do cliente no seu fone)",
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4V5z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>' },
+  { k: "micGain", title: "Volume do microfone (sua voz para o cliente e na gravacao)",
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>' },
+];
+const GMIN = 1, GMAX = 4;
+document.querySelectorAll(".volbox").forEach((box) => {
+  box.innerHTML = VOLS.map((v) =>
+    `<div class="vol" title="${v.title}">${v.icon}<input type="range" min="${GMIN}" max="${GMAX}" step="0.05" value="1" data-k="${v.k}" /><b data-v="${v.k}">100%</b></div>`
+  ).join("");
+});
+function showGain(k, v) {
+  const n = Math.min(GMAX, Math.max(GMIN, Number(v) > 0 ? Number(v) : 1));
+  const p = ((n - GMIN) / (GMAX - GMIN)) * 100 + "%";
+  document.querySelectorAll(`input[data-k="${k}"]`).forEach((i) => { i.value = String(n); i.style.setProperty("--p", p); });
+  document.querySelectorAll(`b[data-v="${k}"]`).forEach((b) => { b.textContent = Math.round(n * 100) + "%"; });
 }
+showGain("playGain", 1);
+showGain("micGain", 1);
 const gainTimers = {};
-for (const id of ["playGain", "micGain"]) {
-  $(id).addEventListener("input", (e) => {
-    showGain(id, e.target.value);
-    clearTimeout(gainTimers[id]);
-    gainTimers[id] = setTimeout(() => window.sfp.setGain({ [id]: Number(e.target.value) }), 150);
-  });
-}
+document.addEventListener("input", (e) => {
+  const k = e.target && e.target.dataset && e.target.dataset.k;
+  if (!k) return;
+  showGain(k, e.target.value);
+  clearTimeout(gainTimers[k]);
+  gainTimers[k] = setTimeout(() => window.sfp.setGain({ [k]: Number(e.target.value) }), 120);
+});
+// Duplo clique na barrinha volta para 100%.
+document.addEventListener("dblclick", (e) => {
+  const k = e.target && e.target.dataset && e.target.dataset.k;
+  if (!k) return;
+  showGain(k, 1);
+  window.sfp.setGain({ [k]: 1 });
+});
 
 async function toggleConnect(forceOn) {
   const wantOn = forceOn === true ? true : !connected;

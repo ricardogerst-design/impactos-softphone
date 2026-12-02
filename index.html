@@ -122,9 +122,19 @@
       .card h3 { margin: 14px 2px 10px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
       .srow { display: flex; align-items: center; gap: 14px; padding: 14px 2px; border-bottom: 1px solid var(--line); }
       .srow:last-child { border-bottom: 0; }
-      .gain { display: flex; align-items: center; gap: 10px; }
-      .gain input[type="range"] { width: 150px; accent-color: var(--brand); cursor: pointer; }
-      .gain span { font-size: 12px; font-weight: 600; color: var(--muted); min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+      /* ---------- Volume (barrinhas do teclado e da ligacao) ---------- */
+      .vols { width: 100%; max-width: 330px; margin-top: 22px; padding: 12px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); display: grid; gap: 10px; }
+      .vol { display: grid; grid-template-columns: 20px 1fr 42px; align-items: center; gap: 10px; margin: 0; color: var(--muted); cursor: default; }
+      .vol svg { width: 18px; height: 18px; }
+      .vol b { font-size: 12px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
+      .vol input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 999px; cursor: pointer; outline: none;
+        background: linear-gradient(to right, var(--brand) 0 var(--p, 0%), #e4dff0 var(--p, 0%) 100%); }
+      .vol input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 2px solid var(--brand); box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
+      .vols.dark { background: rgba(255,255,255,0.07); border-color: rgba(255,255,255,0.14); margin-top: 34px; max-width: 360px; }
+      .vols.dark .vol { color: #b8aee0; }
+      .vols.dark .vol b { color: #fff; }
+      .vols.dark .vol input[type="range"] { background: linear-gradient(to right, #a78bfa 0 var(--p, 0%), rgba(255,255,255,0.18) var(--p, 0%) 100%); }
+      .vols.dark .vol input[type="range"]::-webkit-slider-thumb { border-color: #a78bfa; }
       .srow .tx { flex: 1; min-width: 0; }
       .srow .tx .n { font-weight: 600; font-size: 14px; }
       .srow .tx .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
@@ -221,6 +231,7 @@
             <button class="call-btn" id="dial" title="Ligar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.3 21 3 13.7 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1l-2.3 2.2z"/></svg></button>
             <button class="icon-btn" id="back" title="Apagar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 5H9L3 12l6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M16 9l-5 6M11 9l5 6"/></svg></button>
           </div>
+          <div class="vols volbox"></div>
         </section>
 
         <!-- Recentes -->
@@ -291,19 +302,11 @@
                   <select id="selSpk" class="f"><option value="">Padrao do sistema</option></select>
                 </div>
                 <div class="srow">
-                  <div class="tx"><div class="n">Volume da chamada</div><div class="s">Aumenta a voz do cliente no seu fone.</div></div>
-                  <div class="gain"><input type="range" id="playGain" min="1" max="4" step="0.25" value="1" /><span id="playGainV">100%</span></div>
-                </div>
-                <div class="srow">
-                  <div class="tx"><div class="n">Volume do microfone</div><div class="s">Aumenta a sua voz para o cliente e na gravacao.</div></div>
-                  <div class="gain"><input type="range" id="micGain" min="1" max="4" step="0.25" value="1" /><span id="micGainV">100%</span></div>
-                </div>
-                <div class="srow">
                   <div class="tx"><div class="n">Toque</div><div class="s">Som da ligacao recebida.</div></div>
                   <select id="selRing" class="f"><option value="default">Padrao</option><option value="none">Sem toque</option></select>
                 </div>
               </div>
-              <div class="soon">A lista de dispositivos aparece depois de Conectar. Trocar aqui reaplica ao reconectar. Os volumes valem na hora, ate no meio da ligacao.</div>
+              <div class="soon">A lista de dispositivos aparece depois de Conectar. Trocar aqui reaplica ao reconectar. O volume da chamada e do microfone fica na tela do Teclado.</div>
             </div>
 
             <!-- Geral -->
@@ -375,6 +378,7 @@
       <div class="actions">
         <div><button class="round red" id="hangup"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.3 21 3 13.7 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .7-.2 1l-2.3 2.2z" transform="rotate(135 12 12)"/></svg></button><div class="roundlabel">Desligar</div></div>
       </div>
+      <div class="vols dark volbox"></div>
       <button class="link hidden" id="acOpenLead">Abrir lead no CRM</button>
     </div>
 
