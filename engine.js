@@ -54,6 +54,12 @@ audio_player		wasapi,${outDev}
 audio_source		wasapi,${inDev}
 audio_alert		wasapi,${outDev}
 audio_level		no
+# Placa de som sempre a 48 kHz: o motor (auresamp, FIR) converte o G.711 de
+# 8 kHz. Sem isso o wasapi abre a 8 kHz e o Windows reamostra no modo
+# SRC_DEFAULT_QUALITY, que gera "espelhos" agudos da voz (chiado so quando a
+# pessoa fala). A gravacao (sndfile) segue em 8 kHz, antes da conversao.
+auplay_srate		48000
+ausrc_srate		48000
 ausrc_format		s16
 auplay_format		s16
 auenc_format		s16
