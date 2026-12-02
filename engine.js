@@ -94,13 +94,13 @@ ring_aufile		${ringtone === "none" ? "none" : "ring.wav"}
 }
 
 function buildAccounts({ domain, user, pass }) {
-  // Opus primeiro: evita o servidor recodificar a voz em G.711 ate nos (cada
-  // recodificacao soma ruido granulado = "chiado" quando o outro lado fala).
-  // G.711 (pcma/pcmu) fica como reserva se o servidor nao aceitar Opus.
+  // So G.711 (pcma/pcmu): com Opus na oferta a ligacao nao completou no FalePaco
+  // (testado 02/12). O chiado na voz recebida vem da recodificacao G.711.
+  // Proximo passo: descobrir o codec que o app do FalePaco usa.
   return `#
 # Conta SIP - LOCAL, so nesta maquina. Nao vai para o repositorio nem o servidor.
 #
-<sip:${user}@${domain};transport=udp>;auth_user=${user};auth_pass=${pass};regint=300;audio_codecs=opus/48000/2,pcma,pcmu;mwi=no;pubint=0
+<sip:${user}@${domain};transport=udp>;auth_user=${user};auth_pass=${pass};regint=300;audio_codecs=pcma,pcmu;mwi=no;pubint=0
 `;
 }
 
