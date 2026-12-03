@@ -2,7 +2,7 @@
 //  - Guarda as configuracoes LOCAIS (CRM + conta SIP) em userData.
 //  - Sobe/para o motor (baresip) via engine.js.
 //  - Repassa eventos da ligacao para a UI e para o CRM (/api/phone/events).
-const { app, BrowserWindow, ipcMain, shell, screen, powerMonitor, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, screen, powerMonitor, dialog, Tray, Menu } = require("electron");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -258,18 +258,14 @@ function handleDeepLink(url) {
   const req = parseDialLink(url);
   if (!req) return;
   fileLog(`[app] link do CRM: ${req.error ? "recusado (" + req.error + ")" : "discar " + req.number}`);
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-  }
+  showWindow();
   if (rendererReady) toRenderer("crm:dial", req);
   else pendingLinks.push(req);
 }
 app.on("second-instance", (_e, argv) => {
   const url = argv.find((a) => a.startsWith(PROTOCOL + "://"));
   if (url) handleDeepLink(url);
-  else if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+  else showWindow();
 });
 const { mergeAll } = require("./recording");
 
@@ -459,7 +455,7 @@ function ensureEngine() {
   engine = new Engine({ enginePath: ENGINE_EXE, configDir: CONFIG_DIR() });
   engine.on("log", (m) => toRenderer("log", m));
   engine.on("raw", (l) => { if (l.trim()) fileLog(l); });
-  engine.on("status", (st) => { fileLog(`[app] status: ${st.registered ? "online" : st.text}`); toRenderer("engine:status", st); });
+  engine.on("status", (st) => { fileLog(`[app] status: ${st.registered ? "online" : st.text}`); setTrayStatus(!!st.registered); toRenderer("engine:status", st); });
   engine.on("devices", (d) => toRenderer("engine:devices", d));
   engine.on("dialError", (e) => { fileLog(`[app] ${e.message}`); toRenderer("engine:dialError", e); });
   engine.on("call", async (ev) => {
@@ -470,6 +466,11 @@ function ensureEngine() {
       engine.hangup();
       toRenderer("log", "Nao perturbe ativo: ligacao recusada.");
       return;
+    }
+    // Ligacao chegando com o app escondido na bandeja: a janela aparece.
+    if (ev.status === "ringing" && ev.direction === "inbound") {
+      showWindow();
+      try { win.flashFrame(true); } catch {}
     }
     toRenderer("engine:call", ev); // UI (card/timer)
     const data = await postCall(ev); // CRM (historico + screen-pop)
@@ -500,9 +501,59 @@ function ensureEngine() {
   return engine;
 }
 
-function createWindow() {
+// ---------------------------------------------------------------------------
+// Bandeja (perto do relogio): fechar a janela NAO fecha o app. O ramal continua
+// conectado e recebendo ligacoes; sair de verdade e pelo menu "Sair" do icone.
+// Aberto junto com o Windows, o app ja comeca escondido na bandeja.
+// ---------------------------------------------------------------------------
+let tray = null;
+let quitting = false;
+const START_HIDDEN = process.argv.includes("--hidden");
+const LOGIN_ARGS = ["--hidden"];
+
+function showWindow() {
+  if (!win || win.isDestroyed()) { createWindow(true); return; }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function quitApp() {
+  if (engine && engine.calls.size > 0) {
+    const r = dialog.showMessageBoxSync(win && !win.isDestroyed() ? win : undefined, {
+      type: "warning",
+      buttons: ["Sair mesmo assim", "Cancelar"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "ImpactOS Softphone",
+      message: "Tem uma ligacao em andamento. Sair vai derrubar a ligacao.",
+    });
+    if (r !== 0) return;
+  }
+  app.quit();
+}
+
+function setTrayStatus(online) {
+  if (tray) tray.setToolTip(`ImpactOS Softphone (${online ? "conectado, recebendo ligacoes" : "desconectado"})`);
+}
+
+function createTray() {
+  if (tray) return;
+  tray = new Tray(path.join(__dirname, "build", "icon.ico"));
+  setTrayStatus(false);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Abrir o Softphone", click: () => showWindow() },
+    { type: "separator" },
+    { label: "Sair (para de receber ligacoes)", click: () => quitApp() },
+  ]));
+  tray.on("click", () => showWindow());
+  tray.on("double-click", () => showWindow());
+}
+
+function createWindow(forceShow = false) {
   const s = loadSettings();
   win = new BrowserWindow({
+    show: forceShow || !START_HIDDEN,
     width: 560,
     height: 800,
     minWidth: 480,
@@ -520,6 +571,24 @@ function createWindow() {
   });
   win.loadFile("index.html");
   win.webContents.on("did-start-loading", () => { rendererReady = false; });
+  win.on("close", (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+    // Na primeira vez, explica onde o app foi parar.
+    const cur = loadSettings();
+    if (!cur.trayHintShown && tray) {
+      try {
+        tray.displayBalloon({
+          iconType: "info",
+          title: "O Softphone continua ligado",
+          content: "Ele fica aqui perto do relogio recebendo ligacoes. Para sair, clique com o botao direito no icone e escolha Sair.",
+        });
+      } catch {}
+      cur.trayHintShown = true;
+      saveSettings(cur);
+    }
+  });
 
   // Posiciona no canto superior direito pra nao cobrir o CRM no navegador.
   try {
@@ -634,7 +703,7 @@ ipcMain.handle("win:alwaysOnTop", (_e, on) => {
   return true;
 });
 ipcMain.handle("app:autoLaunch", (_e, on) => {
-  app.setLoginItemSettings({ openAtLogin: !!on });
+  app.setLoginItemSettings({ openAtLogin: !!on, args: LOGIN_ARGS });
   const s = loadSettings(); s.autoLaunch = !!on; saveSettings(s);
   return true;
 });
@@ -677,7 +746,8 @@ ipcMain.handle("logs:open", () => {
 
 app.whenReady().then(() => {
   if (!gotLock) return; // segunda instancia: so repassou o link e esta saindo
-  try { app.setLoginItemSettings({ openAtLogin: !!loadSettings().autoLaunch }); } catch {}
+  try { app.setLoginItemSettings({ openAtLogin: !!loadSettings().autoLaunch, args: LOGIN_ARGS }); } catch {}
+  createTray();
   createWindow();
   // Aberto por um link do CRM (app estava fechado): o link vem no argv.
   const firstUrl = process.argv.find((a) => a.startsWith(PROTOCOL + "://"));
@@ -694,6 +764,19 @@ app.whenReady().then(() => {
   setInterval(() => syncPolicy("verificacao periodica"), 10 * 60 * 1000);
 });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+// Saindo de verdade (menu Sair, atualizacao, desligar o PC): desregistra o ramal
+// antes, para a central nao ficar tocando num aparelho que nao existe mais.
+app.on("before-quit", async (e) => {
+  quitting = true;
+  if (engine) {
+    e.preventDefault();
+    engineWanted = false;
+    const eng = engine;
+    engine = null;
+    try { await eng.stop(); } catch {}
+    app.quit();
+  }
+});
 app.on("window-all-closed", async () => {
   engineWanted = false;
   // Desregistra no servidor antes de sair (ate 1,5 s).
