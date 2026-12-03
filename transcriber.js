@@ -185,9 +185,10 @@ class Transcriber {
         const f = path.join(tmpDir, who + ".wav");
         // Volume nivelado: voz baixa (comum no lado do cliente) atrapalha o
         // detector de fala e o reconhecimento.
-        writeWav16(f, level(resample(w.samples, w.rate, 16000)), 16000);
+        const s16 = level(resample(w.samples, w.rate, 16000));
+        writeWav16(f, s16, 16000);
         const started = Date.now();
-        const segs = await this._run(f, kind);
+        const segs = snapToVoice(await this._run(f, kind), s16, 16000);
         this.log(`transcricao (${who}): ${segs.length} trecho(s) em ${Math.round((Date.now() - started) / 1000)}s`);
         const shift = total - sec;
         for (const s of segs) out.push({ s: who, t0: +(s.t0 + shift).toFixed(2), t1: +(s.t1 + shift).toFixed(2), text: s.text });
@@ -199,4 +200,42 @@ class Transcriber {
   }
 }
 
-module.exports = { Transcriber, FILES };
+// Acerta o inicio/fim de cada trecho pela voz de verdade. O Whisper marca o
+// trecho a partir de onde o detector achou fala, o que pode incluir segundos de
+// ruido de linha antes (a fala das 00:22 aparecia em 00:16). Como cada lado da
+// ligacao esta num arquivo separado, a energia do audio mostra onde a voz
+// comeca: primeiro quadro de 20 ms bem acima do ruido de fundo e que se
+// sustenta. Se nao achar voz clara no trecho, mantem o tempo do Whisper.
+function snapToVoice(segs, samples, rate) {
+  const hop = Math.round(rate * 0.02);
+  const n = Math.floor(samples.length / hop);
+  if (!n || !segs.length) return segs;
+  const rms = new Float32Array(n);
+  for (let f = 0; f < n; f++) {
+    let e = 0;
+    for (let i = f * hop, end = i + hop; i < end; i++) e += samples[i] * samples[i];
+    rms[f] = Math.sqrt(e / hop);
+  }
+  const sorted = Array.from(rms).sort((a, b) => a - b);
+  const noise = sorted[Math.floor(n * 0.2)] || 0;
+  const thr = Math.max(noise * 4, 0.02);
+  const voiced = (f) => {
+    // voz sustentada: 3 dos 5 quadros a partir daqui acima do limiar
+    let c = 0;
+    for (let k = f; k < Math.min(n, f + 5); k++) if (rms[k] > thr) c++;
+    return c >= 3;
+  };
+  const toF = (t) => Math.max(0, Math.min(n - 1, Math.floor((t * rate) / hop)));
+  return segs.map((s) => {
+    const a = toF(s.t0), b = toF(s.t1);
+    let first = -1, last = -1;
+    for (let f = a; f <= b; f++) if (voiced(f)) { first = f; break; }
+    for (let f = b; f >= a; f--) if (rms[f] > thr) { last = f; break; }
+    if (first < 0) return s;
+    const t0 = Math.max(0, (first * hop) / rate - 0.15); // folga para a consoante inicial
+    const t1 = last > first ? Math.min(s.t1, ((last + 1) * hop) / rate + 0.1) : s.t1;
+    return { ...s, t0, t1: Math.max(t1, t0 + 0.2) };
+  });
+}
+
+module.exports = { Transcriber, FILES, snapToVoice };
