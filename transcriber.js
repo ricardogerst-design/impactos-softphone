@@ -15,7 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
-const { readWav, resample, writeWav16 } = require("./recording");
+const { readWav, resample, writeWav16, level } = require("./recording");
 
 const RELEASE = "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip";
 const FILES = {
@@ -134,6 +134,13 @@ class Transcriber {
         "-oj", "-of", outBase,
         "-np",
         "--vad", "-vm", this.vadPath(),
+        // Folga em volta de cada trecho de fala: com o padrao (30 ms) o comeco
+        // de palavra dita mais baixo era cortado ("perfeito" virava "feito").
+        "-vp", "400",
+        // Mais sensivel a fala baixa de telefone (padrao 0.5).
+        "-vt", "0.35",
+        // Nao separa trechos em pausas curtas entre palavras (padrao 100 ms).
+        "-vsd", "300",
       ];
       const child = spawn(this.exe(), args, { cwd: path.dirname(this.exe()), windowsHide: true });
       // Prioridade baixa: transcrever nao pode picotar o audio da proxima ligacao.
@@ -176,7 +183,9 @@ class Transcriber {
       const out = [];
       for (const [who, w, sec] of [["vendedor", enc, encSec], ["cliente", dec, decSec]]) {
         const f = path.join(tmpDir, who + ".wav");
-        writeWav16(f, resample(w.samples, w.rate, 16000), 16000);
+        // Volume nivelado: voz baixa (comum no lado do cliente) atrapalha o
+        // detector de fala e o reconhecimento.
+        writeWav16(f, level(resample(w.samples, w.rate, 16000)), 16000);
         const started = Date.now();
         const segs = await this._run(f, kind);
         this.log(`transcricao (${who}): ${segs.length} trecho(s) em ${Math.round((Date.now() - started) / 1000)}s`);
