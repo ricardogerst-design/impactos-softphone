@@ -159,6 +159,7 @@ async function init() {
   $("txSwitch").classList.toggle("on", !!s.transcribe);
   $("selTxModel").value = s.transcribeModel === "small" ? "small" : "turbo";
   crmOn = !!(s.deviceToken && s.crmUrl);
+  applyPolicyUI(s.policy, false);
 
   const ready = await window.sfp.engineReady();
   show("noEngine", !ready);
@@ -305,6 +306,7 @@ $("autoSwitch").onclick = async () => {
   toast(on ? "Inicia com o Windows" : "Nao inicia com o Windows");
 };
 $("recSwitch").onclick = async () => {
+  if ($("recSwitch").classList.contains("locked")) { toast(LOCK_HINT); return; }
   const on = !$("recSwitch").classList.contains("on");
   $("recSwitch").classList.toggle("on", on);
   const s = await window.sfp.getSettings();
@@ -331,6 +333,7 @@ if (window.sfp.onTranscriberProgress) {
   });
 }
 $("txSwitch").onclick = async () => {
+  if ($("txSwitch").classList.contains("locked")) { toast(LOCK_HINT); return; }
   const on = !$("txSwitch").classList.contains("on");
   const s = await window.sfp.getSettings();
   if (on && !(s.deviceToken && s.crmUrl)) {
@@ -563,6 +566,36 @@ if (window.sfp) {
   window.sfp.onLog(log);
   if (window.sfp.onDialError) window.sfp.onDialError((d) => { closeOverlays(); toast(d.message || "Nao foi possivel ligar."); });
   if (window.sfp.onCrmDial) window.sfp.onCrmDial(handleCrmDial);
+  if (window.sfp.onPolicy) window.sfp.onPolicy((p) => applyPolicyUI(p, true));
+  if (window.sfp.onCrmPaired) {
+    window.sfp.onCrmPaired((d) => {
+      $("crmUrl").value = d.crmUrl || "";
+      $("token").value = d.deviceToken || "";
+      crmOn = true;
+      applyPolicyUI(d.policy, false);
+      toast(`Conectado ao CRM como ${d.userName}`);
+    });
+  }
+}
+
+// Regras do gestor: com a regra ligada, a chave fica ligada e travada.
+const LOCK_HINT = "Definido pelo gestor no CRM.";
+function lockSwitch(id, locked) {
+  const el = $(id);
+  el.classList.toggle("locked", !!locked);
+  if (locked) el.classList.add("on");
+  el.title = locked ? LOCK_HINT : "";
+}
+async function applyPolicyUI(p, changed) {
+  p = p || {};
+  lockSwitch("recSwitch", p.record || p.transcribe);
+  lockSwitch("txSwitch", p.transcribe);
+  if (changed && (p.record || p.transcribe)) toast("O gestor ligou a gravacao" + (p.transcribe ? " e a transcricao" : "") + " para a equipe.");
+  // Transcricao obrigatoria: ja deixa o transcritor baixado (uma vez).
+  if (p.transcribe) {
+    const st = await window.sfp.transcriberStatus();
+    if (!st.installed) installTranscriber();
+  }
 }
 
 // Ligacao pedida pelo CRM (botao "Ligar pelo softphone").

@@ -2,7 +2,7 @@
 //  - Guarda as configuracoes LOCAIS (CRM + conta SIP) em userData.
 //  - Sobe/para o motor (baresip) via engine.js.
 //  - Repassa eventos da ligacao para a UI e para o CRM (/api/phone/events).
-const { app, BrowserWindow, ipcMain, shell, screen, powerMonitor } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, screen, powerMonitor, dialog } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -61,9 +61,114 @@ function parseDialLink(url) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// "Conectar o app" pelo CRM: impactos://pair?url=https://...&token=sfp_...
+// So aceita o CRM oficial (ou o que ja esta configurado), confere com o CRM de
+// quem e o token e pede confirmacao na tela: um site qualquer nao consegue
+// desviar as ligacoes deste computador para outra conta.
+// ---------------------------------------------------------------------------
+const PAIR_HOSTS = ["grandeimpacto.com.br", "www.grandeimpacto.com.br"];
+
+async function fetchPolicy(crmUrl, token) {
+  const res = await fetch(crmUrl.replace(/\/+$/, "") + "/api/phone/policy", {
+    headers: { "x-device-token": token },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return { status: res.status };
+  return { status: 200, data: await res.json() };
+}
+
+async function handlePair(u) {
+  const token = (u.searchParams.get("token") || "").trim();
+  let host = "";
+  try {
+    const c = new URL(u.searchParams.get("url") || "");
+    if (c.protocol === "https:") host = c.host;
+  } catch {}
+  let curHost = "";
+  try { curHost = new URL(loadSettings().crmUrl).host; } catch {}
+  if (!host || (!PAIR_HOSTS.includes(host) && host !== curHost) || !/^sfp_[a-f0-9]{20,100}$/.test(token)) {
+    fileLog(`[app] link de conexao recusado (${host || "sem endereco"})`);
+    return;
+  }
+  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+
+  let who = null;
+  try {
+    const r = await fetchPolicy("https://" + host, token);
+    if (r.status === 200) who = r.data;
+  } catch {}
+  if (!who) {
+    await dialog.showMessageBox(win, {
+      type: "error",
+      title: "Conectar ao CRM",
+      message: "Nao consegui confirmar a conexao com o CRM.",
+      detail: "Confira a internet e clique de novo em Conectar o app, em Configurar > Softphone no CRM.",
+    });
+    return;
+  }
+  const { response } = await dialog.showMessageBox(win, {
+    type: "question",
+    buttons: ["Conectar", "Cancelar"],
+    defaultId: 0,
+    cancelId: 1,
+    title: "Conectar ao CRM",
+    message: `Conectar este app ao CRM como ${who.userName}?`,
+    detail: `${who.orgName ? who.orgName + " (" + host + ")" : host}\nAs ligacoes feitas neste computador vao ficar registradas no nome de ${who.userName}.`,
+  });
+  if (response !== 0) return;
+
+  const before = loadSettings().record;
+  const cur = loadSettings();
+  cur.crmUrl = "https://" + host;
+  cur.deviceToken = token;
+  cur.policy = { record: !!who.record, transcribe: !!who.transcribe };
+  saveSettings(cur);
+  fileLog(`[app] conectado ao CRM como ${who.userName}`);
+  toRenderer("crm:paired", { crmUrl: cur.crmUrl, deviceToken: token, userName: who.userName, policy: cur.policy });
+  if (!before && loadSettings().record) restartForPolicy("gestor exige gravacao");
+}
+
+// Regras do gestor (gravar / transcrever obrigatorio): busca no CRM ao abrir,
+// a cada 10 min e quando o token muda. Ficam salvas: valem mesmo sem internet
+// e mesmo se o token for apagado, ate o CRM dizer o contrario.
+async function syncPolicy(why) {
+  const s = loadSettings();
+  if (!s.deviceToken || !s.crmUrl) return;
+  try {
+    const r = await fetchPolicy(s.crmUrl, s.deviceToken);
+    if (r.status !== 200) return;
+    const p = { record: !!r.data.record, transcribe: !!r.data.transcribe };
+    const old = s.policy || {};
+    if (old.record === p.record && old.transcribe === p.transcribe) return;
+    const before = s.record;
+    const cur = loadSettings();
+    cur.policy = p;
+    saveSettings(cur);
+    fileLog(`[app] regras do gestor (${why}): gravar=${p.record} transcrever=${p.transcribe}`);
+    toRenderer("policy:changed", p);
+    if (!before && loadSettings().record) restartForPolicy("gestor exige gravacao");
+  } catch {}
+}
+
+// Gravacao so entra em vigor reiniciando o motor; nunca no meio de uma ligacao
+// (o verificador de 10 s tenta de novo quando ela acabar).
+let policyRestart = null;
+function restartForPolicy(why) {
+  policyRestart = why;
+  if (engineWanted && engine && engine.calls.size === 0) {
+    policyRestart = null;
+    restartEngine(why);
+  }
+}
+
 let rendererReady = false;
 let pendingLinks = [];
 function handleDeepLink(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === PROTOCOL + ":" && u.host === "pair") { handlePair(u); return; }
+  } catch {}
   const req = parseDialLink(url);
   if (!req) return;
   fileLog(`[app] link do CRM: ${req.error ? "recusado (" + req.error + ")" : "discar " + req.number}`);
@@ -120,11 +225,17 @@ function fileLog(line) {
 }
 
 function loadSettings() {
+  let s;
   try {
-    return JSON.parse(fs.readFileSync(SETTINGS_FILE(), "utf8"));
+    s = JSON.parse(fs.readFileSync(SETTINGS_FILE(), "utf8"));
   } catch {
-    return { crmUrl: "https://grandeimpacto.com.br", deviceToken: "", sipDomain: "", sipUser: "", sipPass: "" };
+    s = { crmUrl: "https://grandeimpacto.com.br", deviceToken: "", sipDomain: "", sipUser: "", sipPass: "" };
   }
+  // Regra do gestor vale por cima da escolha do vendedor.
+  const p = s.policy || {};
+  if (p.transcribe) { s.record = true; s.transcribe = true; }
+  else if (p.record) s.record = true;
+  return s;
 }
 
 function saveSettings(s) {
@@ -334,7 +445,15 @@ function createWindow() {
 
 // --- IPC ---
 ipcMain.handle("settings:get", () => loadSettings());
-ipcMain.handle("settings:save", (_e, s) => { saveSettings(s); return true; });
+ipcMain.handle("settings:save", (_e, s) => {
+  // A regra do gestor so muda pelo CRM: a tela nao sobrescreve.
+  const cur = loadSettings();
+  const tokenChanged = (s.deviceToken || "") !== (cur.deviceToken || "") || (s.crmUrl || "") !== (cur.crmUrl || "");
+  s.policy = cur.policy;
+  saveSettings(s);
+  if (tokenChanged) syncPolicy("token novo");
+  return true;
+});
 ipcMain.handle("engine:ready", () => fs.existsSync(ENGINE_EXE));
 async function startEngine(why) {
   const s = loadSettings();
@@ -375,6 +494,12 @@ async function restartEngine(why) {
   }
 }
 setInterval(async () => {
+  if (policyRestart && engineWanted && engine && engine.calls.size === 0 && !restarting && !starting) {
+    const why = policyRestart;
+    policyRestart = null;
+    restartEngine(why);
+    return;
+  }
   if (!engineWanted || !engine || !engine.netInfo.proxyIp || restarting || starting) return;
   const ip = await localIpToward(engine.netInfo.proxyIp, engine.netInfo.proxyPort);
   if (ip && ip !== engine.netInfo.localIp) restartEngine(`rede mudou: ${engine.netInfo.localIp || "?"} -> ${ip}`);
@@ -476,6 +601,9 @@ app.whenReady().then(() => {
   // Junta gravacoes que ficaram pendentes (app fechado no meio, versao antiga)
   // e retoma envios/transcricoes que nao terminaram.
   setTimeout(() => { mergeRecordings(null); ensureJobs().run(); }, 3000);
+  // Regras do gestor (gravar/transcrever obrigatorio).
+  setTimeout(() => syncPolicy("abrindo o app"), 2000);
+  setInterval(() => syncPolicy("verificacao periodica"), 10 * 60 * 1000);
 });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on("window-all-closed", async () => {

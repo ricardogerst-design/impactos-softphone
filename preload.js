@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld("sfp", {
   installTranscriber: () => ipcRenderer.invoke("transcriber:install"),
   onTranscriberProgress: (cb) => ipcRenderer.on("transcriber:progress", (_e, d) => cb(d)),
   onCrmDial: (cb) => ipcRenderer.on("crm:dial", (_e, d) => cb(d)),
+  onCrmPaired: (cb) => ipcRenderer.on("crm:paired", (_e, d) => cb(d)),
+  onPolicy: (cb) => ipcRenderer.on("policy:changed", (_e, p) => cb(p)),
   hangup: () => ipcRenderer.invoke("call:hangup"),
   answer: () => ipcRenderer.invoke("call:answer"),
   openLead: (leadId) => ipcRenderer.invoke("lead:open", leadId),
