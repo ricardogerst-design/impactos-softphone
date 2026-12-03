@@ -1,7 +1,7 @@
 {
   "name": "impactos-softphone",
   "productName": "ImpactOS Softphone",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Softphone do ImpactOS: app de ligacoes (Electron + baresip) integrado ao CRM.",
   "author": "Grande Impacto",

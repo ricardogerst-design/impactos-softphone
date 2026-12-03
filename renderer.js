@@ -567,6 +567,38 @@ if (window.sfp) {
   if (window.sfp.onDialError) window.sfp.onDialError((d) => { closeOverlays(); toast(d.message || "Nao foi possivel ligar."); });
   if (window.sfp.onCrmDial) window.sfp.onCrmDial(handleCrmDial);
   if (window.sfp.onPolicy) window.sfp.onPolicy((p) => applyPolicyUI(p, true));
+
+  // Aviso de versao nova (o CRM informa; o app baixa, confere e instala).
+  if (window.sfp.onUpdate) {
+    const bar = $("updBar"), txt = $("updTxt"), err = $("updErr"), go = $("updGo");
+    let hiddenFor = null;
+    const showUpdate = (u) => {
+      if (!u || hiddenFor === u.version) { bar.classList.add("hidden"); return; }
+      txt.innerHTML = "";
+      const b = document.createElement("b");
+      b.textContent = "Nova versão " + u.version + " disponível.";
+      txt.append(b, document.createTextNode(" Você está na " + u.current + ". Leva menos de 1 minuto e suas configurações ficam."));
+      bar.classList.remove("hidden");
+    };
+    window.sfp.onUpdate(showUpdate);
+    window.sfp.getUpdate().then(showUpdate);
+    window.sfp.onUpdateProgress((p) => { go.textContent = "Baixando " + p + "%"; });
+    $("updLater").addEventListener("click", async () => {
+      const u = await window.sfp.getUpdate();
+      hiddenFor = u ? u.version : null;
+      bar.classList.add("hidden");
+    });
+    go.addEventListener("click", async () => {
+      err.textContent = "";
+      go.disabled = true;
+      go.textContent = "Baixando...";
+      const r = await window.sfp.installUpdate();
+      if (r && r.ok) { go.textContent = "Instalando..."; return; }
+      go.disabled = false;
+      go.textContent = "Atualizar agora";
+      err.textContent = (r && r.error) || "Não foi possível atualizar.";
+    });
+  }
   if (window.sfp.onCrmPaired) {
     window.sfp.onCrmPaired((d) => {
       $("crmUrl").value = d.crmUrl || "";

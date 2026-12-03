@@ -27,6 +27,10 @@ contextBridge.exposeInMainWorld("sfp", {
   setAutoLaunch: (on) => ipcRenderer.invoke("app:autoLaunch", on),
   openRecordings: () => ipcRenderer.invoke("recordings:open"),
   openLogs: () => ipcRenderer.invoke("logs:open"),
+  getUpdate: () => ipcRenderer.invoke("update:get"),
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  onUpdate: (cb) => ipcRenderer.on("update:status", (_e, u) => cb(u)),
+  onUpdateProgress: (cb) => ipcRenderer.on("update:progress", (_e, p) => cb(p)),
 
   onStatus: (cb) => ipcRenderer.on("engine:status", (_e, st) => cb(st)),
   onCall: (cb) => ipcRenderer.on("engine:call", (_e, ev) => cb(ev)),

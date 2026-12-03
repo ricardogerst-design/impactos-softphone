@@ -67,6 +67,14 @@
       .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
       .topbar { height: 58px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
       .topbar h1 { font-size: 16px; margin: 0; font-weight: 700; }
+      .updbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 9px 20px; background: var(--brand-50); border-bottom: 1px solid var(--line); font-size: 13px; }
+      .updbar .txt { flex: 1; min-width: 0; }
+      .updbar .txt b { color: var(--brand-700); }
+      .updbar .err { color: var(--red); font-size: 12px; }
+      .updbar button.go { background: var(--brand); color: #fff; font-weight: 600; border-radius: 9px; padding: 7px 14px; font-size: 13px; }
+      .updbar button.go:hover { background: var(--brand-700); }
+      .updbar button.go:disabled { opacity: .6; cursor: default; }
+      .updbar button.later { color: var(--muted); font-size: 12px; padding: 4px 6px; }
       .pill { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--canvas); border: 1px solid var(--line); padding: 6px 11px; border-radius: 999px; }
       .pill.right { margin-left: auto; }
       .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
@@ -222,6 +230,11 @@
           <h1 id="title">Teclado</h1>
           <span class="pill dnd hidden" id="dndPill">Nao perturbe</span>
           <span class="pill right"><span class="dot" id="pillDot"></span><span id="pillTxt">desconectado</span></span>
+        </div>
+        <div class="updbar hidden" id="updBar">
+          <div class="txt"><span id="updTxt"></span> <span class="err" id="updErr"></span></div>
+          <button class="later" id="updLater" title="Lembrar depois">Depois</button>
+          <button class="go" id="updGo">Atualizar agora</button>
         </div>
 
         <!-- Dialpad -->

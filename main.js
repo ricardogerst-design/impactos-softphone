@@ -3,6 +3,7 @@
 //  - Sobe/para o motor (baresip) via engine.js.
 //  - Repassa eventos da ligacao para a UI e para o CRM (/api/phone/events).
 const { app, BrowserWindow, ipcMain, shell, screen, powerMonitor, dialog } = require("electron");
+const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -135,6 +136,7 @@ async function handlePair(u) {
 async function syncPolicy(why) {
   const s = loadSettings();
   if (!s.deviceToken || !s.crmUrl) return;
+  checkUpdate(why);
   try {
     const r = await fetchPolicy(s.crmUrl, s.deviceToken);
     if (r.status !== 200) return;
@@ -149,6 +151,90 @@ async function syncPolicy(why) {
     toRenderer("policy:changed", p);
     if (!before && loadSettings().record) restartForPolicy("gestor exige gravacao");
   } catch {}
+}
+
+// ---------------------------------------------------------------------------
+// Atualizacao: o app pergunta ao CRM (com o token do aparelho) qual e a versao
+// mais nova publicada. Se for mais nova que a instalada, a tela mostra o aviso
+// "Atualizar agora": o app baixa o instalador, confere o SHA-256 informado pelo
+// CRM e roda. O instalador fecha o app, instala por cima (configuracoes,
+// gravacoes e token ficam) e abre a versao nova sozinho.
+// ---------------------------------------------------------------------------
+let updateInfo = null; // { version, size, sha256 }
+let updating = false;
+
+function isNewer(a, b) {
+  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+}
+function updatePayload() {
+  return updateInfo ? { version: updateInfo.version, current: app.getVersion(), size: updateInfo.size } : null;
+}
+
+async function checkUpdate(why) {
+  const s = loadSettings();
+  if (!s.deviceToken || !s.crmUrl || updating) return;
+  try {
+    const res = await fetch(s.crmUrl.replace(/\/+$/, "") + "/api/phone/update", {
+      headers: { "x-device-token": s.deviceToken },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return;
+    const d = await res.json();
+    const ok = typeof d.version === "string" && /^\d+\.\d+\.\d+$/.test(d.version) &&
+      typeof d.sha256 === "string" && /^[a-f0-9]{64}$/.test(d.sha256) && isNewer(d.version, app.getVersion());
+    const next = ok ? { version: d.version, size: Number(d.size) || 0, sha256: d.sha256 } : null;
+    if (next && (!updateInfo || updateInfo.version !== next.version)) {
+      fileLog(`[app] atualizacao disponivel (${why}): ${app.getVersion()} -> ${next.version}`);
+    }
+    updateInfo = next;
+    toRenderer("update:status", updatePayload());
+  } catch {}
+}
+
+async function installUpdate() {
+  if (!updateInfo) return { ok: false, error: "Nenhuma atualizacao disponivel." };
+  if (updating) return { ok: false, error: "A atualizacao ja esta em andamento." };
+  if (engine && engine.calls.size > 0) return { ok: false, error: "Termine a ligacao antes de atualizar." };
+  if (!app.isPackaged) return { ok: false, error: "Rodando pelo codigo-fonte: atualize com git pull." };
+  updating = true;
+  const info = updateInfo;
+  const s = loadSettings();
+  const dir = path.join(app.getPath("temp"), "impactos-update");
+  const file = path.join(dir, `ImpactOS-Softphone-Setup-${info.version}.exe`);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const res = await fetch(s.crmUrl.replace(/\/+$/, "") + "/api/phone/update/download", {
+      headers: { "x-device-token": s.deviceToken },
+    });
+    if (!res.ok || !res.body) throw new Error(`o CRM respondeu ${res.status}`);
+    const total = Number(res.headers.get("content-length")) || info.size;
+    const h = crypto.createHash("sha256");
+    const out = fs.createWriteStream(file);
+    let got = 0, last = -1;
+    for await (const chunk of res.body) {
+      h.update(chunk);
+      got += chunk.length;
+      if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
+      const pct = total ? Math.floor((got / total) * 100) : 0;
+      if (pct !== last) { last = pct; toRenderer("update:progress", pct); }
+    }
+    await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+    if (h.digest("hex") !== info.sha256) {
+      fs.rmSync(file, { force: true });
+      throw new Error("o arquivo baixado nao confere; tente de novo");
+    }
+    if (engine && engine.calls.size > 0) throw new Error("Termine a ligacao antes de atualizar.");
+    fileLog(`[app] instalando a versao ${info.version}`);
+    spawn(file, [], { detached: true, stdio: "ignore" }).unref();
+    setTimeout(() => app.quit(), 800);
+    return { ok: true };
+  } catch (e) {
+    updating = false;
+    fileLog(`[app] atualizacao falhou: ${e.message || e}`);
+    return { ok: false, error: String(e.message || e) };
+  }
 }
 
 // Gravacao so entra em vigor reiniciando o motor; nunca no meio de uma ligacao
@@ -559,6 +645,8 @@ ipcMain.handle("recordings:open", () => {
   return true;
 });
 
+ipcMain.handle("update:get", () => updatePayload());
+ipcMain.handle("update:install", () => installUpdate());
 ipcMain.handle("call:outcome", (_e, externalId, outcome, note) => postOutcome(externalId, outcome, note));
 ipcMain.handle("transcriber:status", () => {
   const s = loadSettings();
