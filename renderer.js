@@ -118,8 +118,7 @@ function dialScreenActive() {
   return dialVisible && !inCall && !otherInput;
 }
 
-// Ctrl+V na tela do discador: cola o numero ja limpo e liga na hora se for um
-// telefone completo (fixo/celular com DDD).
+// Ctrl+V na tela do discador: cola o numero ja limpo; quem liga e o vendedor.
 document.addEventListener("paste", (e) => {
   if (!dialScreenActive()) return;
   const text = (e.clipboardData || window.clipboardData)?.getData("text") || "";
@@ -127,7 +126,6 @@ document.addEventListener("paste", (e) => {
   e.preventDefault();
   if (!n) { toast("Nada de numero no que foi colado."); return; }
   $("number").value = n;
-  if (/^\d{10,11}$/.test(n) || /^0\d{10,14}$/.test(n)) doDial(n);
 });
 
 document.addEventListener("keydown", (e) => {
@@ -430,6 +428,9 @@ function onCall(ev) {
     hideOutcome(); // nova ligacao: o painel da anterior sai
     call = { direction: ev.direction, number: ev.number, startedAt: null, timer: null };
     if (ev.direction === "inbound") {
+      // Quem esta ligando nao tem nada a ver com o lead da ultima discagem.
+      leadId = null; leadName = null;
+      show("inOpenLead", false); show("acOpenLead", false);
       $("inName").textContent = leadName || "Recebendo";
       $("inNum").textContent = ev.number || "";
       $("inAv").textContent = initials(leadName, ev.number);
@@ -489,7 +490,8 @@ async function doDial(n, meta = null) {
   setView("dial");
   $("number").value = num;
   // Mostra "Chamando" na hora: o clique sempre tem resposta visivel.
-  if (meta) { leadId = meta.leadId || null; leadName = meta.leadName || null; }
+  leadId = (meta && meta.leadId) || null;
+  leadName = (meta && meta.leadName) || null;
   $("acState").textContent = "Chamando";
   $("acName").textContent = (meta && meta.leadName) || num;
   $("acNum").textContent = meta && meta.leadName ? num : "";
