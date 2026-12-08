@@ -233,6 +233,9 @@ async function installUpdate() {
   } catch (e) {
     updating = false;
     fileLog(`[app] atualizacao falhou: ${e.message || e}`);
+    // Os dados da versao podem ter vindo de um instalador ainda subindo:
+    // busca de novo para o proximo clique ja usar os certos.
+    checkUpdate("depois de falhar");
     return { ok: false, error: String(e.message || e) };
   }
 }

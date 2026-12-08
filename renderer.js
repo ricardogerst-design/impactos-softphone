@@ -426,6 +426,7 @@ function closeOverlays() {
 function onCall(ev) {
   if (ev.status === "ringing") {
     hideOutcome(); // nova ligacao: o painel da anterior sai
+    if (call?.timer) clearInterval(call.timer);
     call = { direction: ev.direction, number: ev.number, startedAt: null, timer: null };
     if (ev.direction === "inbound") {
       // Quem esta ligando nao tem nada a ver com o lead da ultima discagem.
@@ -453,8 +454,9 @@ function onCall(ev) {
     $("acAv").textContent = initials(leadName, ev.number || call.number);
     show("ovIncoming", false); show("ovActive", true);
     if (!call.startedAt) {
-      call.startedAt = Date.now();
-      call.timer = setInterval(() => { $("acTimer").textContent = fmtDur(Date.now() - call.startedAt); }, 500);
+      const c = call;
+      c.startedAt = Date.now();
+      c.timer = setInterval(() => { $("acTimer").textContent = fmtDur(Date.now() - c.startedAt); }, 500);
     }
     return;
   }
