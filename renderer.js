@@ -141,6 +141,9 @@ document.addEventListener("keydown", (e) => {
 // ---------- Init ----------
 async function init() {
   if (!window.sfp) { flash("Falha: preload nao carregou."); return; }
+  const ver = await window.sfp.getVersion();
+  $("verTop").textContent = "v" + ver;
+  $("verGeral").textContent = "Versao instalada: " + ver;
   const s = await window.sfp.getSettings();
   $("crmUrl").value = s.crmUrl || "https://grandeimpacto.com.br";
   $("token").value = s.deviceToken || "";

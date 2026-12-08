@@ -76,7 +76,8 @@
       .updbar button.go:disabled { opacity: .6; cursor: default; }
       .updbar button.later { color: var(--muted); font-size: 12px; padding: 4px 6px; }
       .pill { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--canvas); border: 1px solid var(--line); padding: 6px 11px; border-radius: 999px; }
-      .pill.right { margin-left: auto; }
+      .pill.right, .ver.right { margin-left: auto; }
+      .ver { font-size: 11px; color: var(--muted); font-weight: 600; }
       .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
       .pill .dot.on { background: var(--green); }
       .pill .dot.wait { background: var(--amber); }
@@ -229,7 +230,8 @@
         <div class="topbar">
           <h1 id="title">Teclado</h1>
           <span class="pill dnd hidden" id="dndPill">Nao perturbe</span>
-          <span class="pill right"><span class="dot" id="pillDot"></span><span id="pillTxt">desconectado</span></span>
+          <span class="ver right" id="verTop"></span>
+          <span class="pill"><span class="dot" id="pillDot"></span><span id="pillTxt">desconectado</span></span>
         </div>
         <div class="updbar hidden" id="updBar">
           <div class="txt"><span id="updTxt"></span> <span class="err" id="updErr"></span></div>
@@ -361,6 +363,7 @@
                   <button class="btn btn-ghost" id="openRec">Abrir pasta</button>
                 </div>
               </div>
+              <p class="ver" id="verGeral" style="margin:12px 0 8px"></p>
               <details><summary>Registro tecnico</summary><div class="log" id="log"></div>
                 <button class="btn btn-ghost" id="openLogs" style="margin-top:8px">Abrir pasta de logs (para o suporte)</button>
               </details>

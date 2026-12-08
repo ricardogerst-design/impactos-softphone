@@ -603,6 +603,7 @@ function createWindow(forceShow = false) {
 
 // --- IPC ---
 ipcMain.handle("settings:get", () => loadSettings());
+ipcMain.handle("app:version", () => app.getVersion());
 ipcMain.handle("settings:save", (_e, s) => {
   // A regra do gestor so muda pelo CRM: a tela nao sobrescreve.
   const cur = loadSettings();
